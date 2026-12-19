@@ -1076,6 +1076,146 @@
           }
         }
       }
+    },
+    "FriendPointSummon": {
+      "variants": {
+        "main": {
+          "elements": {
+            "hundred": {
+              "template": "summon_friends_point/jp_hundred",
+              "region": {
+                "x": 0.557292,
+                "y": 0.600926,
+                "w": 0.267708,
+                "h": 0.193519
+              },
+              "threshold": 0.88,
+              "templateReferenceWidth": 1920
+            },
+            "cost": {
+              "template": "summon_friends_point/jp_cost",
+              "region": {
+                "x": 0.570833,
+                "y": 0.726852,
+                "w": 0.252083,
+                "h": 0.143519
+              },
+              "threshold": 0.81,
+              "templateReferenceWidth": 1920
+            },
+            "currency": {
+              "template": "summon_friends_point/jp_currency",
+              "region": {
+                "x": 0.132292,
+                "y": 0.161111,
+                "w": 0.301042,
+                "h": 0.213889
+              },
+              "threshold": 0.89,
+              "templateReferenceWidth": 1920
+            },
+            "price": {
+              "template": "summon_friends_point/jp_price",
+              "region": {
+                "x": 0.328125,
+                "y": 0.161111,
+                "w": 0.229167,
+                "h": 0.211111
+              },
+              "threshold": 0.91,
+              "templateReferenceWidth": 1920
+            },
+            "count": {
+              "template": "summon_friends_point/jp_count",
+              "region": {
+                "x": 0.567708,
+                "y": 0.161111,
+                "w": 0.213542,
+                "h": 0.221296
+              },
+              "threshold": 0.91,
+              "templateReferenceWidth": 1920
+            },
+            "settings": {
+              "template": "summon_friends_point/jp_settings",
+              "region": {
+                "x": 0.359896,
+                "y": 0.489815,
+                "w": 0.271354,
+                "h": 0.252778
+              },
+              "threshold": 0.86,
+              "templateReferenceWidth": 1920
+            },
+            "decide": {
+              "template": "summon_friends_point/jp_decide",
+              "region": {
+                "x": 0.530208,
+                "y": 0.67037,
+                "w": 0.247917,
+                "h": 0.2
+              },
+              "threshold": 0.87,
+              "templateReferenceWidth": 1920
+            },
+            "popup": {
+              "template": "summon_friends_point/jp_popup",
+              "region": {
+                "x": 0.100521,
+                "y": 0.063889,
+                "w": 0.113021,
+                "h": 0.411111
+              },
+              "threshold": 0.84,
+              "templateReferenceWidth": 1920
+            },
+            "close": {
+              "template": "summon_friends_point/jp_close",
+              "region": {
+                "x": 0.174479,
+                "y": 0.524074,
+                "w": 0.442708,
+                "h": 0.380556
+              },
+              "threshold": 0.86,
+              "templateReferenceWidth": 1920
+            },
+            "again": {
+              "template": "summon_friends_point/jp_again",
+              "region": {
+                "x": 0.296875,
+                "y": 0.800926,
+                "w": 0.507812,
+                "h": 0.198148
+              },
+              "threshold": 0.86,
+              "templateReferenceWidth": 1920
+            },
+            "result": {
+              "template": "summon_friends_point/jp_result",
+              "region": {
+                "x": 0.010417,
+                "y": 0.078704,
+                "w": 0.34375,
+                "h": 0.151852
+              },
+              "threshold": 0.8,
+              "templateReferenceWidth": 1920
+            },
+            "formation": {
+              "template": "summon_friends_point/jp_formation",
+              "region": {
+                "x": 0.045833,
+                "y": 0.828704,
+                "w": 0.361979,
+                "h": 0.17037
+              },
+              "threshold": 0.85,
+              "templateReferenceWidth": 1920
+            }
+          }
+        }
+      }
     }
   }
 }

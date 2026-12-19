@@ -255,7 +255,8 @@ fn confirmation_tap_rectangle_resolves_to_expected_center() {
 }
 
 #[test]
-fn friend_point_summon_is_cn_only() {
+fn friend_point_summon_supported_servers() {
     assert!(server_supported(Server::Cn));
-    assert!(!server_supported(Server::Jp));
+    assert!(server_supported(Server::Jp));
+    assert!(!server_supported(Server::Tw));
 }

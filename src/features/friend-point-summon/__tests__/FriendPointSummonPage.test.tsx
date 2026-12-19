@@ -15,6 +15,30 @@ describe("FriendPointSummonPage", () => {
     fireEvent.click(screen.getByRole("button", { name }));
   }
 
+  it("shows JP price and only submits a bounded summon without cleanup by default", async () => {
+    renderTaskWindow(<FriendPointSummonPage server="JP" onBack={vi.fn()} />);
+    expect(screen.getByLabelText("召唤批次")).toHaveValue("1");
+    expect(screen.getByText("预计消耗 20,000 友情点")).toBeInTheDocument();
+    expect(screen.queryByText("单独清理")).not.toBeInTheDocument();
+    expect(screen.getByText("满仓时停止召唤")).toBeInTheDocument();
+    fireEvent.change(screen.getByLabelText("召唤批次"), { target: { value: "2" } });
+    expect(screen.getByText("预计消耗 40,000 友情点")).toBeInTheDocument();
+    click("开始召唤");
+    await waitFor(() => expect(invoke).toHaveBeenCalledWith("start_friend_point_summon_automation", {
+      options: { cleanupOnly: false, batchLimit: 2, sellServants: false, emberStars: [], craftMode: null },
+    }));
+  });
+
+  it("requires explicit continuous mode for an unlimited JP run", async () => {
+    renderTaskWindow(<FriendPointSummonPage server="JP" onBack={vi.fn()} />);
+    fireEvent.click(screen.getByRole("radio", { name: "持续召唤" }));
+    expect(screen.getByText(/持续召唤将消耗/)).toBeInTheDocument();
+    click("开始召唤");
+    await waitFor(() => expect(invoke).toHaveBeenCalledWith("start_friend_point_summon_automation", {
+      options: { cleanupOnly: false, batchLimit: null, sellServants: false, emberStars: [], craftMode: null },
+    }));
+  });
+
   it("defaults to three batches with both automatic cleanup actions off", () => {
     const onBack = vi.fn();
     renderTaskWindow(<FriendPointSummonPage onBack={onBack} />);

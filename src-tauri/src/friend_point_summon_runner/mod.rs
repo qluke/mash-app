@@ -2,6 +2,7 @@
 
 mod home_reference;
 mod inventory;
+mod jp;
 mod lifecycle;
 mod observation;
 
@@ -179,8 +180,8 @@ impl FriendPointSummonRunner {
         }
     }
 
-    pub fn run(mut self) {
-        if let Err(message) = self.run_loop() {
+    pub fn run(mut self, server: Server) {
+        if let Err(message) = self.run_loop(server) {
             if self.cancel.load(Ordering::Relaxed) {
                 self.transition(LifecycleEvent::StopRequested);
                 self.emit("", "任务已停止");
@@ -190,8 +191,11 @@ impl FriendPointSummonRunner {
         }
     }
 
-    fn run_loop(&mut self) -> AutomationResult<()> {
+    fn run_loop(&mut self, server: Server) -> AutomationResult<()> {
         self.transition(LifecycleEvent::WorkerStarted);
+        if server == Server::Jp {
+            return self.run_jp();
+        }
         if self.options.cleanup_only {
             self.cleanup(None)?;
             self.transition(LifecycleEvent::Finished);
@@ -628,6 +632,10 @@ impl FriendPointSummonRunner {
         } else {
             point
         };
+        self.tap_detected(screen, point)
+    }
+
+    fn tap_detected(&mut self, screen: &str, point: Point) -> bool {
         if self.cancel.load(Ordering::Relaxed) {
             self.transition(LifecycleEvent::StopRequested);
             self.emit("", "任务已停止");
@@ -653,7 +661,7 @@ impl Drop for FriendPointSummonRunner {
 }
 
 pub(crate) fn server_supported(server: Server) -> bool {
-    matches!(server, Server::Cn)
+    matches!(server, Server::Cn | Server::Jp)
 }
 
 #[cfg(test)]

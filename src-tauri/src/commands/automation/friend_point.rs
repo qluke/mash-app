@@ -76,7 +76,10 @@ pub(crate) fn start_friend_point_summon_automation(
 
     let server = *app.state::<Mutex<Server>>().lock().unwrap();
     if !friend_point_summon_server_supported(server) {
-        return Err("当前仅支持国服友情点抽取自动化".into());
+        return Err("友情点召唤目前支持国服和日服".into());
+    }
+    if server == Server::Jp {
+        options.validate_jp()?;
     }
     let device_target = crate::device::DeviceTarget::current(&app)?;
     let state = Arc::new(Mutex::new(FriendPointSummonRunnerState::Starting));
@@ -125,7 +128,7 @@ pub(crate) fn start_friend_point_summon_automation(
             home_reference,
             options,
         );
-        runner.run();
+        runner.run(server);
     });
     Ok(())
 }

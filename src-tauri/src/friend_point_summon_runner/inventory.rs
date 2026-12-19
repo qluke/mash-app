@@ -59,6 +59,16 @@ impl SummonOptions {
         Ok(())
     }
 
+    pub(crate) fn validate_jp(&self) -> Result<(), String> {
+        if self.cleanup_only
+            || self.enabled(Capacity::Servants)
+            || self.enabled(Capacity::CraftEssences)
+        {
+            return Err("日服友情点召唤仅支持满仓停止，请关闭清理选项".into());
+        }
+        Ok(())
+    }
+
     pub(super) fn reached(&self, batches: u32) -> bool {
         self.batch_limit.is_some_and(|limit| batches >= limit)
     }

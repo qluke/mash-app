@@ -7,7 +7,7 @@
 | 战斗及幕间物语 | JP / CN | [战斗自动化](battle-automation.md) |
 | 从者强化 | JP | [从者强化](enhancement-automation.md) |
 | 礼装强化与丸子制作 | CN | [概念礼装强化](craft-essence-enhancement-automation.md) |
-| 友情点召唤 | CN | [友情点召唤](friend-point-summon-automation.md) |
+| 友情点召唤 | CN、JP（日服仅召唤） | [友情点召唤](friend-point-summon-automation.md) |
 | 奖池抽取 | 取决于游戏按钮布局 | [奖池抽取](lottery-draw.md) |
 | 抓包环境配置 | JP / CN | [抓包环境配置](packet-capture.md) |
 

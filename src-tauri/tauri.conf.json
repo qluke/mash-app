@@ -61,6 +61,7 @@
       "resources/servers/shared/templates/enhancement_ce/*": "resources/servers/shared/templates/enhancement_ce/",
       "resources/servers/jp/cv.json": "resources/servers/jp/cv.json",
       "resources/servers/jp/templates/*": "resources/servers/jp/templates/",
+      "resources/servers/jp/templates/summon_friends_point/*": "resources/servers/jp/templates/summon_friends_point/",
       "resources/servers/jp/templates/battle/*": "resources/servers/jp/templates/battle/",
       "resources/servers/jp/templates/battle-result/*": "resources/servers/jp/templates/battle-result/",
       "resources/servers/jp/templates/digit/*": "resources/servers/jp/templates/digit/",

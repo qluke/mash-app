@@ -1,8 +1,19 @@
 # 友情点召唤
 
-仅支持国服，由 [friend_point_summon_runner/mod.rs](../../src-tauri/src/friend_point_summon_runner/mod.rs) 独立执行，启动命令位于 [automation/friend_point.rs](../../src-tauri/src/commands/automation/friend_point.rs)。生命周期、设备互斥和模板错误处理见[公共约定](README.md)。
+支持国服和日服，由 [friend_point_summon_runner/mod.rs](../../src-tauri/src/friend_point_summon_runner/mod.rs) 独立执行，启动命令位于 [automation/friend_point.rs](../../src-tauri/src/commands/automation/friend_point.rs)。生命周期、设备互斥和模板错误处理见[公共约定](README.md)。
 
-## 状态转换
+## 日服百连
+
+日服使用 [jp.rs](../../src-tauri/src/friend_point_summon_runner/jp.rs) 和 [日服资源](../../src-tauri/resources/servers/jp/cv.json)。默认一批，可选指定批次或持续召唤。满仓停止，前端隐藏清理入口，后端拒绝出售、强化和单独清理。游戏本身的自动变还设置保持原样。
+
+1. 手动进入目标日服友情池。连续两帧同时识别「100回召喚」与消耗 20,000 友情点，点击匹配位置。免费十连需先手动处理。
+2. 在同一帧中分别核对友情点文字、20,000pt、100回、自动变还设置和右侧「決定」。连续两次通过才提交，每批只点一次。识别到其他弹窗就停止，仓库提示另用日文 OCR 判断原因。
+3. 等待结果时可点击顶部跳过动画。结果区域和继续按钮稳定后计一批。先检查批次上限，再决定是否续抽。重复召唤后要观察到离开旧结果页再结算，避免重复计数。
+4. 已识别的结果页若连续 20 次未找到继续按钮，则结算并停止。主页或确认超时、非预期弹窗、识别失败时保留现场。不会自动点击充值、清理或重提「決定」。
+
+离线画面测试见 [test_jp_friend_point.py](../../sidecar/cv-code/tests/detection/test_jp_friend_point.py)，覆盖百连、十连反例和控件缺失。日服开发样本保存在本地，外发前检查资产信息。
+
+## 国服状态转换
 
 ```mermaid
 stateDiagram-v2

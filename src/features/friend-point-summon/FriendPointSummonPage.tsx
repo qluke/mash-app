@@ -1,3 +1,4 @@
+import type { Server } from "../../types/server";
 import { useState } from "react";
 import { Button, Flex, Text, TextField } from "@radix-ui/themes";
 import { TaskSecondaryActionButton } from "../../components/common/TaskSecondaryActionButton";
@@ -14,6 +15,7 @@ import { InventorySettings, type Inventory } from "./InventorySettings";
 const emptyInventory: Inventory = { sellServants: false, emberStars: [], craftMode: null };
 
 interface FriendPointSummonPageProps {
+  server?: Server | null;
   onBack: () => void;
   onAutomationStart?: () => void;
   onLogEntry?: (message: string) => void;
@@ -30,20 +32,22 @@ const SCREEN_LABELS: Record<string, string> = {
 };
 
 export function FriendPointSummonPage({
+  server,
   onBack,
   onAutomationStart,
   onLogEntry,
 }: FriendPointSummonPageProps) {
   const { snapshot, readError, refresh, start, starting, busy, initiator } = usePageTask("summon");
-  const [cleanupOnly, setCleanupOnly] = useState(initiator?.cleanupOnly ?? false);
+  const jp = server === "JP";
+  const [cleanupOnly, setCleanupOnly] = useState(!jp && (initiator?.cleanupOnly ?? false));
   const [continuous, setContinuous] = useState(false);
-  const [limit, setLimit] = useState("3");
+  const [limit, setLimit] = useState(jp ? "1" : "3");
   const [capacity, setCapacity] = useState(emptyInventory);
   const [cleanup, setCleanup] = useState(emptyInventory);
   const [commandError, setCommandError] = useState("");
   const running = starting || busy;
   const title = cleanupOnly ? "库存清理" : "友情点召唤";
-  const inventory = cleanupOnly ? cleanup : capacity;
+  const inventory = jp ? emptyInventory : cleanupOnly ? cleanup : capacity;
   const batchLimit = cleanupOnly || continuous ? null : Number(limit);
   // Only an explicit continuous plan may send null for a summon.
   const invalidLimit = batchLimit !== null && (!/^\d+$/.test(limit) || batchLimit < 1 || batchLimit > 0xffff_ffff);
@@ -81,7 +85,10 @@ export function FriendPointSummonPage({
       .catch(reason => setCommandError(`停止失败：${String(reason)}`));
   }
 
-  const hint = cleanupOnly ? "清理完成后自动结束，不进行召唤" : "仅支持国服，请先进入目标友情池，确认已显示「召唤 ×100」";
+  const hint = jp ? "请先进入日服友情池，确认已显示「100回召喚」"
+    : server === "TW" ? "友情点召唤目前支持国服和日服"
+    : cleanupOnly ? "清理完成后自动结束，不进行召唤"
+    : "请先进入目标友情池，确认已显示「召唤 ×100」";
   const label = cleanupOnly ? (running ? "停止清理" : "开始清理") : (running ? "停止召唤" : "开始召唤");
   return (
     <main className="main-content-inner workspace-page battle-page friend-point-summon-page" aria-label={title}>
@@ -148,7 +155,23 @@ export function FriendPointSummonPage({
           </section>
         )}
 
-        {running ? (
+        {jp ? (
+          <section className="battle-panel" aria-label="日服召唤设置">
+            <SectionHeading rail stacked english="CAPACITY">满仓处理</SectionHeading>
+            <Flex direction="column" gap="1" className="friend-point-inset">
+              <Text className="friend-inventory-title">满仓时停止召唤</Text>
+              <Text size="2" color="gray">
+                游戏内的自动变还设置仍会生效。Mash 不会清仓或强化礼装。
+              </Text>
+              {!running && !invalidLimit && (
+                <Text size="2" color="blue">
+                  {batchLimit === null ? "持续召唤将消耗可用友情点，直到无法继续或手动停止"
+                    : `预计消耗 ${(batchLimit * 20000).toLocaleString("zh-CN")} 友情点`}
+                </Text>
+              )}
+            </Flex>
+          </section>
+        ) : running ? (
           initiator && <InventorySettings value={initiator} cleanupOnly={cleanupOnly} />
         ) : (
           <InventorySettings value={inventory} cleanupOnly={cleanupOnly} onChange={next => {
@@ -166,7 +189,7 @@ export function FriendPointSummonPage({
         </FooterNote>
         <Flex gap="5" align="end" justify="end" wrap="wrap" ml="auto">
           {readError && <Button variant="soft" onClick={refresh}>重新读取</Button>}
-          {!cleanupOnly && !running && (
+          {!jp && !cleanupOnly && !running && (
             <TaskSecondaryActionButton label="单独清理" eyebrow="CLEANUP" onClick={() => switchView(true)} />
           )}
           <TaskActionButton label={label} running={running} onClick={running ? handleStop : handleStart} />

@@ -656,6 +656,8 @@ function App({
           ) : view === "friendPointSummon" &&
             featureToggles.friendPointSummon ? (
             <FriendPointSummonPage
+              key={server}
+              server={server}
               onBack={handleOpenHome}
               onAutomationStart={handleStandaloneAutomationStart}
               onLogEntry={appendOperationLog}
