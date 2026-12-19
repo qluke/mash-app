@@ -16,6 +16,8 @@
 | `TeamConfirm` | 统一检查编队，失败时暂停；点击开始后等待加载 |
 | `OwnedGrandCePopup` | 国服识别到仍打开的「概念礼装选择」后，尝试点击「取消」并等待队伍确认；超时请用户手动恢复 |
 | `TeamChange` / `ServantSelect` | 战前队伍调整与成员选择，完成后返回确认 |
+| `DownloadRetry` | 日服通信中断时复核提示和右侧重试按钮，最多重试五轮 |
+| `BattleLoading` | 日服加载页只等待，超时后可再等一轮 |
 | `Battle` | 等待攻击按钮可用，再执行技能和敌方目标选择 |
 | `Attack` | 确认速度、读取卡片与宝具、提交三次攻击 |
 | `BattleResultBond` / `BattleResultExp` / `BattleResultLoot` | 依次关闭结算及升级提示 |
@@ -31,6 +33,7 @@
 stateDiagram-v2
     [*] --> PreBattle
     PreBattle --> AwaitingBattleLoad: 开始任务点击成功
+    AwaitingBattleLoad --> AwaitingBattleLoad: 日服断线复核后重试，或加载超时后再等待一轮
     AwaitingBattleLoad --> PreBattle: 出现 APRecovery
     AwaitingBattleLoad --> BattleReady: 进入 Battle
     AwaitingBattleLoad --> AttackScreen: 进入 Attack
@@ -61,6 +64,13 @@ stateDiagram-v2
 - 加载期间不重复执行战前操作。补点需距上次点击至少 3 秒、连续两次识别为队伍确认页，并用新帧重新执行统一编队检查；最多点击 3 次（首次加 2 次补点）。
 - `Unknown` 或其他页面打断连续确认，不触发补点。加载等待按全局识别超时累计，补点或页面交替不重置计数。
 - 到达 `Battle` 后仍需确认攻击按钮可用；进入 AP 恢复时退出加载等待，恢复后重新校验。
+
+### 日服下载中断与进战超时
+
+- 战斗主循环在其他点击前检查 `DownloadRetry`。首次发现后等待 3 秒，再用同一张新截图复核通信中断文字和右侧「やり直す」。仅当两项均匹配且按钮中心位于右侧安全区域内才点击。复核不通过也计入本轮，不点击「終了」。
+- 五轮复核的等待间隔依次为 3、5、10、10、10 秒。等待期间照常轮询，可随时停止。第五轮结束至少 3 秒后如果仍有弹窗，停止并尝试保存诊断。弹窗消失后直接按当前画面继续。加载页或未知画面不会补充重试次数。
+- 首次看到断线提示以及每次重试点击成功，重新计算进战等待次数。保留已执行技能、已开战次数和已用的超时重试次数。
+- 同时匹配 TIPS 和 LOADING 才识别为 `BattleLoading`。进战期间看到过该页面，达到「设置 → 游戏 → 高级设置 → 画面识别超时」的次数时若仍在加载或过渡到未知画面，自动再等一轮。直接在加载页启动也允许再等一轮。再次超时停止并尝试保存诊断。加载期间不补点开始任务、不补充 AP。纯未知画面保持原超时行为。
 
 ### 编队检查暂停
 

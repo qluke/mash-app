@@ -108,6 +108,7 @@ impl Runner {
 
         let mut unknown_count: u32 = 0;
         let mut last_detected_screen = Screen::Unknown;
+        let mut recovery = reconnect::LoadRecovery::default();
 
         loop {
             self.checkpoint_run_statistics_if_due();
@@ -146,6 +147,15 @@ impl Runner {
                 }
             };
 
+            // Consume overlays before any actions, including animation skips,
+            // settlement taps and team-start retries. Preserve the last real page.
+            if self.handle_load_recovery(screen, &mut recovery, &mut unknown_count)? {
+                if matches!(*self.run.state.lock().unwrap(), RunnerState::Error { .. }) {
+                    return Ok(());
+                }
+                support_trace.wait_for_poll(POLL_INTERVAL);
+                continue;
+            }
             #[cfg(dev)]
             self.battle_trace.observe_exit(screen, self.is_cancelled());
 
@@ -317,6 +327,9 @@ impl Runner {
                     last_detected_screen = screen;
                     self.handle_ap_recovery()?;
                 }
+                Screen::DownloadRetry | Screen::BattleLoading => {
+                    unreachable!("handled by load recovery before screen routing")
+                }
                 Screen::Unknown
                 | Screen::InterludeList
                 | Screen::InterludeMap
@@ -440,7 +453,7 @@ impl Runner {
 
     /// Consume transient screen observations after a successful start tap.
     /// Keep the normal screen router from treating them as fresh setup pages.
-    fn handle_battle_load_screen(&mut self, screen: Screen) -> AutomationResult<bool> {
+    pub(super) fn handle_battle_load_screen(&mut self, screen: Screen) -> AutomationResult<bool> {
         Ok(
             match self
                 .transition_battle_flow(BattleFlowEvent::BattleLoadObserved {
@@ -454,6 +467,13 @@ impl Runner {
                 BattleLoadGate::NotWaiting => false,
                 BattleLoadGate::Waiting => {
                     self.emit("TeamConfirm", "等待进入战斗页面…");
+                    true
+                }
+                BattleLoadGate::RetryLoading => {
+                    self.emit_warn(
+                        "BattleLoading",
+                        "进战加载超时，重新等待战斗画面（1/1），不重复开战",
+                    );
                     true
                 }
                 BattleLoadGate::RetryStart { attempt } => {

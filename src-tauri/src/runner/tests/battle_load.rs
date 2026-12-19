@@ -294,3 +294,61 @@ fn battle_load_guard_is_not_active_without_a_successful_start_tap() {
         BattleLoadGate::NotWaiting
     );
 }
+
+#[test]
+fn jp_loading_extends_only_once_and_a_terminal_frame_wins() {
+    let at = Instant::now();
+    for (last, expected) in [
+        (Screen::BattleLoading, BattleLoadGate::TimedOut),
+        (Screen::Unknown, BattleLoadGate::TimedOut),
+        (Screen::Battle, BattleLoadGate::NotWaiting),
+        (Screen::APRecovery, BattleLoadGate::NotWaiting),
+    ] {
+        let mut battle = BattleState::new();
+        battle.transition(BattleFlowEvent::QuestStartTapped {
+            source: BattleLoadSource::TeamConfirm,
+            at,
+        });
+        let mut poll =
+            |s, seconds| battle.observe_battle_load(s, at + Duration::from_secs(seconds), 2);
+        assert_eq!(poll(Screen::BattleLoading, 1), BattleLoadGate::Waiting);
+        assert_eq!(poll(Screen::Unknown, 2), BattleLoadGate::RetryLoading);
+        assert_eq!(poll(Screen::BattleLoading, 3), BattleLoadGate::Waiting);
+        assert_eq!(poll(last, 4), expected);
+    }
+}
+
+#[test]
+fn reconnect_renews_the_window_but_never_rearms_a_spent_extension() {
+    let at = Instant::now();
+    let mut battle = BattleState::new();
+    battle.transition(BattleFlowEvent::QuestStartTapped {
+        source: BattleLoadSource::TeamConfirm,
+        at,
+    });
+    let loading = Screen::BattleLoading;
+    let poll = |b: &mut BattleState, seconds| {
+        b.observe_battle_load(loading, at + Duration::from_secs(seconds), 2)
+    };
+    assert_eq!(poll(&mut battle, 1), BattleLoadGate::Waiting);
+    battle.restart_load_wait(at + Duration::from_secs(4));
+    assert_eq!(poll(&mut battle, 5), BattleLoadGate::Waiting);
+    assert_eq!(poll(&mut battle, 6), BattleLoadGate::RetryLoading);
+    battle.restart_load_wait(at + Duration::from_secs(8));
+    assert_eq!(poll(&mut battle, 9), BattleLoadGate::Waiting);
+    assert_eq!(poll(&mut battle, 10), BattleLoadGate::TimedOut);
+}
+
+#[test]
+fn unrelated_unknown_frames_do_not_authorize_loading_retries() {
+    let mut battle = BattleState::new();
+    let at = Instant::now();
+    battle.transition(BattleFlowEvent::QuestStartTapped {
+        source: BattleLoadSource::TeamConfirm,
+        at,
+    });
+    assert_eq!(
+        battle.observe_battle_load(Screen::Unknown, at, 1),
+        BattleLoadGate::TimedOut
+    );
+}

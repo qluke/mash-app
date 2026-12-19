@@ -18,6 +18,7 @@ mod party;
 mod prebattle;
 mod progress;
 mod rank_up_quest;
+mod reconnect;
 mod results;
 mod runtime;
 mod state;

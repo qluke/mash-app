@@ -884,6 +884,9 @@ pub enum Screen {
     BattleResultFriendRequest,
     /// AP recovery dialog shown after tapping repeat when AP is insufficient.
     APRecovery,
+    /// JP connection loss with a verified right-hand retry control.
+    DownloadRetry,
+    BattleLoading,
     Unknown,
 }
 
@@ -906,6 +909,8 @@ pub(super) const BATTLE_DETECTION_SCREENS: &[&str] = &[
     "BattleResultContinue",
     "BattleResultFriendRequest",
     "APRecovery",
+    "DownloadRetry",
+    "BattleLoading",
 ];
 
 impl std::fmt::Display for Screen {
@@ -929,6 +934,8 @@ impl std::fmt::Display for Screen {
             Self::BattleResultContinue => write!(f, "BattleResultContinue"),
             Self::BattleResultFriendRequest => write!(f, "BattleResultFriendRequest"),
             Self::APRecovery => write!(f, "APRecovery"),
+            Self::DownloadRetry => write!(f, "DownloadRetry"),
+            Self::BattleLoading => write!(f, "BattleLoading"),
             Self::Unknown => write!(f, "Unknown"),
         }
     }
@@ -959,6 +966,8 @@ impl FromStr for Screen {
             "BattleResultContinue" => Self::BattleResultContinue,
             "BattleResultFriendRequest" => Self::BattleResultFriendRequest,
             "APRecovery" => Self::APRecovery,
+            "DownloadRetry" => Self::DownloadRetry,
+            "BattleLoading" => Self::BattleLoading,
             _ => Self::Unknown,
         };
         Ok(screen)

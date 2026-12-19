@@ -190,7 +190,7 @@ impl BattleState {
         .unwrap_or(BattleLoadGate::NotWaiting)
     }
 
-    pub(crate) fn resume_after_team_verification(&mut self, at: Instant) {
+    pub(crate) fn restart_load_wait(&mut self, at: Instant) {
         if let BattleFlowState::AwaitingBattleLoad { ref mut wait, .. } = self.flow {
             wait.last_tap_at = at;
             wait.polls = 0;
@@ -412,6 +412,10 @@ pub(crate) struct BattleLoadWait {
     tap_attempts: u32,
     polls: u32,
     team_confirm_polls: u32,
+    // Only a confirmed loading screen may extend the deadline. Keep the
+    // spent flag across start-button retries and network recovery.
+    saw_loading: bool,
+    retried_loading: bool,
 }
 
 impl BattleLoadWait {
@@ -421,6 +425,8 @@ impl BattleLoadWait {
             tap_attempts: 1,
             polls: 0,
             team_confirm_polls: 0,
+            saw_loading: false,
+            retried_loading: false,
         }
     }
 }
@@ -430,6 +436,7 @@ pub(crate) enum BattleLoadGate {
     NotWaiting,
     Waiting,
     RetryStart { attempt: u32 },
+    RetryLoading,
     TimedOut,
     StartRetriesExhausted,
 }
@@ -458,8 +465,18 @@ fn observe_battle_load_wait(
     } else {
         0
     };
+    wait.saw_loading |= screen == Screen::BattleLoading;
     let gate = if wait.polls >= timeout_count {
-        BattleLoadGate::TimedOut
+        if !wait.retried_loading
+            && wait.saw_loading
+            && matches!(screen, Screen::BattleLoading | Screen::Unknown)
+        {
+            wait.retried_loading = true;
+            wait.polls = 0;
+            BattleLoadGate::RetryLoading
+        } else {
+            BattleLoadGate::TimedOut
+        }
     } else if wait.team_confirm_polls >= QUEST_START_STABLE_POLLS {
         if wait.tap_attempts >= QUEST_START_MAX_TAP_ATTEMPTS {
             BattleLoadGate::StartRetriesExhausted

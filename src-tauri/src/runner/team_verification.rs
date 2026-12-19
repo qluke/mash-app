@@ -430,7 +430,7 @@ impl Runner {
             }
             let decision = self.run.team_verification.lock().unwrap().take_decision();
             if let Some(decision) = decision {
-                self.battle.resume_after_team_verification(Instant::now());
+                self.battle.restart_load_wait(Instant::now());
                 self.transition_lifecycle(RunnerLifecycleEvent::VerificationResolved);
                 self.emit(
                     "TeamConfirm",

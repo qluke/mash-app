@@ -198,3 +198,12 @@ fn loot_event_screen_routes_to_loot_handler() {
         Screen::BattleResultLoot
     );
 }
+
+#[test]
+fn download_recovery_labels_are_routed_by_battle_detection() {
+    for screen in [Screen::DownloadRetry, Screen::BattleLoading] {
+        let label = screen.to_string();
+        assert!(super::types::BATTLE_DETECTION_SCREENS.contains(&label.as_str()));
+        assert_eq!(label.parse::<Screen>(), Ok(screen));
+    }
+}
