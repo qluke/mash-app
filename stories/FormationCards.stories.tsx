@@ -19,6 +19,7 @@ function formation(empty: boolean, support: boolean) {
     craftEssence: !empty && index === 0 ? craftEssences[0] : null,
   }));
   const activeProject: Project = {
+    apRecoveryOrder: ["gold", "silver", "bronze", "copper", "rainbow"],
     id: "preview", name: "日常周回", repeatMission: false,
     slots: createInitialProjectSlots().map((slot, index) => {
       const { servant, craftEssence } = slots[index];
@@ -70,6 +71,24 @@ export const Party: Story = {
     const canvas = within(canvasElement);
     await expect(canvas.getByText("玛修")).toBeVisible();
     await expect(canvas.getByLabelText("礼装：万华镜")).toBeVisible();
+  },
+};
+function bondLimitFormation() {
+  const { slots, activeProject } = formation(false, false);
+  activeProject.slots[0] = { ...activeProject.slots[0], bondLimitTarget: 14 };
+  return { slots, activeProject, bondLimitReleaseSupported: true };
+}
+
+export const BondLimitRelease: Story = {
+  name: "自动喂梦火",
+  args: bondLimitFormation(),
+  play: async ({ canvasElement, args }) => {
+    const canvas = within(canvasElement);
+    await expect(canvas.getByRole("button", { name: "自动喂梦火：到 14 级" })).toHaveTextContent("梦火 14");
+    await userEvent.click(canvas.getByRole("button", { name: "自动喂梦火：关闭" }));
+    const menu = within(canvasElement.ownerDocument.body);
+    await userEvent.click(await menu.findByRole("menuitemradio", { name: "12 级" }));
+    await expect(args.onFormationChange).toHaveBeenCalledWith(expect.objectContaining({ type: "setBondLimitTarget", target: 12 }));
   },
 };
 export const Support: Story = {

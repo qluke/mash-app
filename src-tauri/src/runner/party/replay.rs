@@ -97,31 +97,72 @@ pub(crate) fn normal_current_party_ids_from(
     [ids[0], ids[1], ids[2]]
 }
 
-pub(crate) fn apply_completed_turn_lineup_changes(
-    members: &mut [Option<PartyMemberRuntime>; 6],
-    original_members: &[Option<PartyMemberRuntime>; 6],
-    turn: &BattleTurn,
-    np_use_counts: &mut HashMap<PartyMemberRuntime, u32>,
-) {
-    for card in &turn.attack_priority {
-        apply_attack_card_member_lineup_change(members, card, np_use_counts);
-    }
-    for action in turn_preparation_actions(turn) {
-        if let Some(resolved) = resolve_available_member_action(members, original_members, action) {
-            apply_party_member_lineup_change_at(members, &resolved, ChangeOrderTiming::EndOfTurn);
-        }
-    }
-}
-
+#[cfg(test)]
 pub(crate) fn normal_current_party_members_from(
-    mut members: [Option<PartyMemberRuntime>; 6],
+    members: [Option<PartyMemberRuntime>; 6],
     scenes: &[BattleScene],
     current_scene_index: usize,
     current_turn_index: usize,
     executed_turn_key: Option<(usize, usize)>,
 ) -> [Option<PartyMemberRuntime>; 6] {
+    normal_party_state_from(
+        members,
+        scenes,
+        current_scene_index,
+        current_turn_index,
+        executed_turn_key,
+    )
+    .members
+}
+
+// A single NP slot can be selected at most once in the same hand.
+fn planned_np_slots(priorities: &[AttackCard]) -> impl Iterator<Item = usize> + '_ {
+    let mut used = [false; 3];
+    priorities.iter().filter_map(move |card| {
+        let (position, kind) = parse_priority_card(card.card.as_deref()?)?;
+        let index = position - 1;
+        if kind != "np" || used[index] {
+            return None;
+        }
+        used[index] = true;
+        Some(index)
+    })
+}
+
+impl ObservedPartyState {
+    pub(super) fn replay_action(
+        &mut self,
+        original: &[Option<PartyMemberRuntime>; 6],
+        action: &Action,
+    ) {
+        if let Some(resolved) = resolve_available_member_action(&self.members, original, action) {
+            self.apply_action(&resolved);
+        }
+    }
+
+    pub(super) fn finish_planned_attack(&mut self, priority: &[AttackCard]) {
+        self.submit_attack(planned_np_slots(priority));
+        self.resolve_attack();
+    }
+
+    pub(super) fn finish_normal_turn(&mut self, turn: &BattleTurn) {
+        // Saved normal priorities survive mode changes, but only apply in normal mode.
+        self.finish_planned_attack(match turn.attack_mode {
+            AttackMode::Normal => &turn.attack_priority,
+            AttackMode::Critical | AttackMode::Advanced => &[],
+        });
+    }
+}
+
+pub(crate) fn normal_party_state_from(
+    members: [Option<PartyMemberRuntime>; 6],
+    scenes: &[BattleScene],
+    current_scene_index: usize,
+    current_turn_index: usize,
+    executed_turn_key: Option<(usize, usize)>,
+) -> ObservedPartyState {
     let original_members = members.clone();
-    let mut np_use_counts: HashMap<PartyMemberRuntime, u32> = HashMap::new();
+    let mut party = ObservedPartyState::new(members);
     for (scene_index, scene) in scenes.iter().enumerate() {
         if scene_index > current_scene_index {
             break;
@@ -141,26 +182,17 @@ pub(crate) fn normal_current_party_members_from(
 
             if prep_has_executed {
                 for action in turn_preparation_actions(turn) {
-                    if let Some(resolved) =
-                        resolve_available_member_action(&members, &original_members, action)
-                    {
-                        apply_party_member_lineup_change(&mut members, &resolved);
-                    }
+                    party.replay_action(&original_members, action);
                 }
             }
 
             if before_current_scene || before_current_turn {
-                apply_completed_turn_lineup_changes(
-                    &mut members,
-                    &original_members,
-                    turn,
-                    &mut np_use_counts,
-                );
+                party.finish_normal_turn(turn);
             }
         }
         if scene_index == current_scene_index {
             break;
         }
     }
-    members
+    party
 }

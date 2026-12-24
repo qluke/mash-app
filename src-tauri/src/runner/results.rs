@@ -18,6 +18,8 @@ pub(crate) use friend_request::FriendRequestProgress;
 
 /// "Next" arrow on the bond-points result page.
 pub(crate) const BATTLE_RESULT_BOND_NEXT: Point = Point::new(0.041, 0.945);
+/// "Close" on the Craft Essence page that follows reaching bond level 10.
+pub(crate) const BATTLE_RESULT_BOND_CE_CLOSE: Point = Point::new(0.030, 0.057);
 /// "Next" arrow on the EXP-gain result page (same physical button as bond).
 pub(crate) const BATTLE_RESULT_EXP_NEXT: Point = Point::new(0.041, 0.945);
 /// "Next" button on the loot/drops summary page.
@@ -84,21 +86,39 @@ impl BattleRunHandle {
         progress.completed_runs
     }
 
-    /// Check for a stop after publishing progress, then commit it only on a successful exit tap.
+    /// Check for a stop after publishing progress. Only advance or finish
+    /// after a successful exit, returning true when another round can start.
     pub(crate) fn advance_after_settlement(
         &self,
         repeat: bool,
         advance: impl FnOnce(bool) -> bool,
-    ) {
+    ) -> bool {
         let progress = self.progress.lock().unwrap().clone();
         let should_repeat = progress
             .max_runs
             .map_or(repeat, |max| progress.completed_runs < max);
         let stop_requested = self.stop_after_current.load(Ordering::Relaxed);
         let continue_quest = !stop_requested && should_repeat;
-        if advance(continue_quest) && !continue_quest {
+        if !advance(continue_quest) {
+            return false;
+        }
+        if !continue_quest {
             self.finish_after_settlement(stop_requested);
         }
+        continue_quest
+    }
+
+    /// A player who returned to setup manually has already left the results UI.
+    pub(super) fn next_battle_after_settlement(
+        &self,
+        screen: Screen,
+        repeat: bool,
+        tap_result_button: impl FnOnce(bool) -> bool,
+    ) -> Option<BattleState> {
+        self.advance_after_settlement(repeat, |continue_quest| {
+            screen != Screen::BattleResultContinue || tap_result_button(continue_quest)
+        })
+        .then(BattleState::new)
     }
 }
 
@@ -120,6 +140,8 @@ pub(crate) fn bond_result_stop_action(
     read: Option<&BondLevelUpReadResult>,
     stop_on_bond_level_up: bool,
     stop_on_bond_max_level: bool,
+    releases_bond_limit: bool,
+    full_namesake: bool,
 ) -> BondResultStopAction {
     if !is_level_up_overlay {
         return BondResultStopAction::Continue;
@@ -127,11 +149,10 @@ pub(crate) fn bond_result_stop_action(
     if stop_on_bond_level_up {
         return BondResultStopAction::StopOnLevelUp;
     }
-    if stop_on_bond_max_level
-        && read
-            .and_then(|result| result.bond_level_after)
-            .is_some_and(|level| level >= 10)
-    {
+    let full_bond = read
+        .and_then(|result| result.bond_level_after)
+        .is_some_and(|level| level >= 10);
+    if stop_on_bond_max_level && (full_namesake || (full_bond && !releases_bond_limit)) {
         return BondResultStopAction::StopOnMaxLevel;
     }
     BondResultStopAction::Continue
@@ -236,11 +257,18 @@ pub(crate) fn is_battle_result_screen(screen: Screen) -> bool {
     matches!(
         screen,
         Screen::BattleResultBond
+            | Screen::BattleResultBondCe
             | Screen::BattleResultExp
             | Screen::BattleResultLoot
             | Screen::BattleResultFriendRequest
             | Screen::BattleResultContinue
     )
+}
+
+/// The bond Craft Essence page looks like any Craft Essence detail page, which
+/// the player can open without having fought.
+pub(crate) fn proves_battle_settlement(screen: Screen) -> bool {
+    is_battle_result_screen(screen) && screen != Screen::BattleResultBondCe
 }
 
 impl Runner {
@@ -296,11 +324,18 @@ impl Runner {
                     None
                 }
             };
+            self.read_bond_overlay_columns()?;
+            let full_namesake = self.bond_limit.full_namesake();
+            let releases_bond_limit = read
+                .as_ref()
+                .is_some_and(|read| self.bond_limit.observe_level_up(read));
             match bond_result_stop_action(
                 is_level_up_overlay,
                 read.as_ref(),
                 self.config.stop_on_bond_level_up,
                 self.config.stop_on_bond_max_level,
+                releases_bond_limit,
+                full_namesake.is_some(),
             ) {
                 BondResultStopAction::StopOnLevelUp => {
                     let level = read
@@ -316,18 +351,27 @@ impl Runner {
                     return Ok(());
                 }
                 BondResultStopAction::StopOnMaxLevel => {
-                    let level = read
-                        .as_ref()
-                        .and_then(|result| result.bond_level_after)
-                        .unwrap_or(10);
-                    self.emit(
-                        "BattleResultBond",
-                        &format!("检测到牵绊等级达到 {level}，自动停止"),
-                    );
+                    let message = match full_namesake {
+                        Some(slot_index) => {
+                            format!("检测到第 {} 位从者的牵绊已满级，自动停止", slot_index + 1)
+                        }
+                        None => {
+                            let level = read
+                                .as_ref()
+                                .and_then(|result| result.bond_level_after)
+                                .unwrap_or(10);
+                            format!("检测到牵绊等级达到 {level}，自动停止")
+                        }
+                    };
+                    self.emit("BattleResultBond", &message);
                     self.run.finish_with_reason(BattleStopReason::BondLevel);
                     return Ok(());
                 }
-                BondResultStopAction::Continue => {}
+                BondResultStopAction::Continue => {
+                    if let Some(read) = &read {
+                        self.warn_about_unread_namesake(read);
+                    }
+                }
             }
 
             if let Some(level) = read.and_then(|result| result.bond_level_after) {
@@ -343,12 +387,31 @@ impl Runner {
                 self.settlement.bond_handled = true;
                 self.emit("BattleResultBond", "羁绊点数结算，前往下一画面");
             }
+            if !self.read_bond_result_columns(&detected_label)?
+                || self.stop_for_overlooked_full_bond()
+            {
+                return Ok(());
+            }
         }
 
         self.tap_until_screen_label_changes(
             "BattleResultBond",
             &detected_label,
             BATTLE_RESULT_BOND_NEXT,
+            BATTLE_RESULT_TAP_INTERVAL,
+            BATTLE_RESULT_TAP_TIMEOUT,
+        )?;
+        Ok(())
+    }
+
+    /// Nothing but its own close button leaves this page, not even the generic
+    /// popup skip.
+    pub(crate) fn handle_battle_result_bond_ce(&mut self) -> AutomationResult<()> {
+        self.emit("BattleResultBondCe", "获得牵绊礼装，关闭礼装页面");
+        self.tap_until_screen_changes(
+            "BattleResultBondCe",
+            Screen::BattleResultBondCe,
+            BATTLE_RESULT_BOND_CE_CLOSE,
             BATTLE_RESULT_TAP_INTERVAL,
             BATTLE_RESULT_TAP_TIMEOUT,
         )?;
@@ -502,16 +565,7 @@ impl Runner {
         Ok(path)
     }
 
-    /// Final continue page. Branches on `RunConfig::repeat_mission`:
-    ///
-    /// * `true` — tap "Next" so FGO re-queues the same quest. Per-run
-    ///   bookkeeping (team-change flag, battle turn counters, placed-
-    ///   servant set) is reset so the next loop reuses pre-battle handlers
-    ///   from a clean slate. The pinned support metadata is intentionally
-    ///   kept since the same servant is still desired.
-    /// * `false` — tap "Close" and transition to `Finished`. The main
-    ///   loop's post-handler check exits cleanly so the user sees the
-    ///   "已完成" toast.
+    /// Handle the final result buttons independently of round accounting.
     pub(crate) fn handle_battle_result_continue(&mut self) -> AutomationResult<()> {
         if self.interlude.is_some() {
             let screen = "BattleResultContinue";
@@ -550,27 +604,42 @@ impl Runner {
             return Ok(());
         }
 
+        if self.advance_regular_quest(Screen::BattleResultContinue) {
+            thread::sleep(ACTION_DELAY);
+        }
+        Ok(())
+    }
+
+    /// Returns true if the next quest can proceed with fresh battle and team state.
+    pub(super) fn advance_regular_quest(&mut self, screen: Screen) -> bool {
         let run = self.run.clone();
-        let completed = run.count_settled_round();
-        self.emit_run_progress();
-        run.advance_after_settlement(self.config.repeat_mission, |continue_quest| {
-            if !continue_quest {
+        let next = run.next_battle_after_settlement(screen, self.config.repeat_mission, |repeat| {
+            if repeat && self.bond_limit.release_pending() {
                 self.emit(
                     "BattleResultContinue",
-                    &format!("结束任务（已完成 {completed} 轮）"),
+                    "从者羁绊已达上限，返回关卡列表后喂梦火",
                 );
-                return self.tap_at("BattleResultContinue", BATTLE_RESULT_CONTINUE_STOP);
+                self.bond_limit.begin_quest_return();
+                self.tap_at("BattleResultContinue", BATTLE_RESULT_CONTINUE_STOP)
+            } else if repeat {
+                self.emit("BattleResultContinue", "继续重复任务");
+                self.tap_at("BattleResultContinue", BATTLE_RESULT_CONTINUE_REPEAT)
+            } else {
+                self.emit(
+                    "BattleResultContinue",
+                    &format!("结束任务（已完成 {} 轮）", run.completed_runs()),
+                );
+                self.tap_at("BattleResultContinue", BATTLE_RESULT_CONTINUE_STOP)
             }
-            self.emit("BattleResultContinue", "继续重复任务");
-            if !self.tap_at("BattleResultContinue", BATTLE_RESULT_CONTINUE_REPEAT) {
-                return false;
-            }
-            self.team_changed = false;
-            self.servants_placed.clear();
-            self.battle = BattleState::new();
-            thread::sleep(ACTION_DELAY);
-            true
         });
-        Ok(())
+        let Some(next) = next else {
+            return false;
+        };
+        self.bond_limit.finish_round();
+        self.team_changed = false;
+        self.servants_placed.clear();
+        self.last_attack_plan = None;
+        self.battle = next;
+        true
     }
 }

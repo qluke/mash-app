@@ -754,6 +754,7 @@ function App({
                         needsProjectFieldRetry={needsProjectFieldRetry}
                         grandClassDefinitions={grandClassDefinitions}
                         onUpdateActiveProject={(patch) => activeProject ? handleUpdateProject(activeProject.id, patch) : Promise.resolve()}
+                        bondLimitReleaseSupported={server === "CN"}
                         onUpdateOwnedGrandSlot={handleUpdateOwnedGrandSlot}
                       />
                     </Box>

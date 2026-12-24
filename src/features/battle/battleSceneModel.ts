@@ -10,8 +10,8 @@ import type {
 import type { Servant } from "../../types/servant";
 
 export type PrepSource = "enemyTarget" | "equipment" | "commandSpell" | PartySlot;
-export type AttackSource = `servant_${1 | 2 | 3}`;
 export type PartySlot = `servant_${1 | 2 | 3 | 4 | 5 | 6}`;
+export type AttackSource = PartySlot;
 export type EnemyTarget = `enemy_${1 | 2 | 3 | 4 | 5 | 6}`;
 export type PrepDraft =
   | { step: "source" }
@@ -85,6 +85,13 @@ export const ATTACK_OPTIONS = [
   { value: "quick", label: "绿卡" },
   { value: "all", label: "任意" },
 ] as const;
+
+export function lastPreparationTarget(actions: readonly PreparationAction[]) {
+  return actions.reduce<string | null>(
+    (last, action) => action.type === "enemyTarget" && action.target ? action.target : last,
+    null,
+  );
+}
 
 export const ENEMY_TARGETS = [
   { value: "enemy_1", label: "敌人 1", text: "1" },

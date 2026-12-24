@@ -51,6 +51,8 @@ const snapshots: Record<string, Snapshot> = {
   "dialog-actions--adb": dialog,
   "dialog-actions--emulator": dialog,
   "project-bar--create": dialog,
+  "project-bar--chaldea": dialog,
+  "project-bar--chaldea-grand": dialog,
   "project-bar--delete": { ...dialog, target: page => page.getByRole("alertdialog") },
   "project-bar--delete-long": { views: [narrow], target: page => page.getByRole("alertdialog") },
   "project-bar--manage": dialog,
@@ -71,6 +73,7 @@ const snapshots: Record<string, Snapshot> = {
   "公共组件-pageheader--with-party": { views: [desktop, narrow] },
   "公共组件-optioncardradiogroup--quest-modes": { views: [desktop, narrow] },
   "command-cards--startup": { views: [desktop, compact, medium, narrow] },
+  "command-cards--preparation-target": { views: [desktop, narrow], target: page => page.locator(".command-target-selector") },
   "command-cards--narrow": { views: [narrow] },
   "command-cards--workspace": {
     views: [large, narrow],
@@ -151,6 +154,154 @@ async function expectTextFits(labels: Locator, singleLine = true) {
     }).map(el => el.textContent);
   }, singleLine);
   expect.soft(clipped).toEqual([]);
+}
+
+for (const view of [desktop, narrow]) {
+  test(`ap-recovery delayed release after Escape ${view.width}`, async ({ page }) => {
+    await renderStory(page, "ap-recovery--sortable", view);
+    const quartz = page.getByRole("checkbox", { name: /圣晶石/ });
+    const card = page.locator(".battle-recovery-card").filter({ has: quartz });
+    for (const checked of [true, false]) {
+      await expect(quartz).toBeChecked({ checked });
+      await card.hover();
+      const box = (await card.boundingBox())!;
+      await page.mouse.down();
+      await page.mouse.move(box.x + box.width / 2 - 15, box.y + box.height / 2, { steps: 5 });
+      await expect(page.locator("[data-dragging]")).toHaveCount(1);
+      await page.keyboard.press("Escape");
+      // Reproduce holding the mouse past the pointer sensor's short click guard.
+      await page.waitForTimeout(250);
+      await page.mouse.up();
+      await expect(quartz).toBeChecked({ checked });
+      await expect(page.locator(".battle-recovery-card").nth(3)).toContainText("圣晶石");
+      if (checked) await card.click();
+      else await quartz.press("Space");
+      await expect(quartz).toBeChecked({ checked: !checked });
+    }
+  });
+}
+
+for (const view of [desktop, { ...large, width: 601 }, narrow, { ...narrow, width: 599, fontScale: 100 as const }]) {
+  test(`ap-recovery drag and controls ${view.width}`, async ({ page }) => {
+    await renderStory(page, "ap-recovery--sortable", view);
+    const cards = page.locator(".battle-recovery-card");
+    const names = page.locator(".battle-recovery-card > .rt-Text:first-of-type");
+    const gold = page.getByRole("checkbox", { name: /黄金果实/ });
+    const quartz = page.getByRole("checkbox", { name: /圣晶石/ });
+    const limit = page.getByRole("spinbutton", { name: "黄金果实使用数量" });
+    await expect(cards).toHaveCount(5);
+    await expect(names).toHaveText(["青铜果实", "黄金果实", "赤铜果实", "圣晶石", "白银果实"]);
+    await expectTextFits(page.locator(".battle-recovery-card > .rt-Text"));
+    // The active underline ends in a diamond outside the button's box.
+    const modes = page.locator(".battle-recovery-infinity");
+    expect(await modes.evaluateAll(buttons => buttons.every(button => {
+      const range = document.createRange();
+      range.selectNodeContents(button);
+      const text = range.getBoundingClientRect();
+      const box = button.getBoundingClientRect();
+      return text.width <= box.width + 1 && text.height <= box.height + 1;
+    }))).toBe(true);
+    await expect(gold).toBeChecked();
+    await expect(limit).toHaveValue("2");
+    await limit.fill("7");
+    const quartzSelected = view.fontScale === 100;
+    const quartzCard = cards.filter({ has: quartz });
+    if (!quartzSelected) await quartzCard.click();
+    await expect(quartz).toBeChecked({ checked: quartzSelected });
+    await cards.nth(3).hover();
+    await expect(cards.nth(3).locator(".battle-recovery-grip")).toHaveCSS("opacity", "1");
+    const start = (await cards.nth(3).boundingBox())!;
+    const dest = (await cards.first().boundingBox())!;
+    expect(start.y > dest.y + 1).toBe(view.width <= 600);
+    const drag = async () => {
+      await page.mouse.move(start.x + start.width / 2, start.y + 50);
+      await page.mouse.down();
+      await page.mouse.move(dest.x + dest.width / 2, dest.y + 50, { steps: 10 });
+      await expect(page.locator(".battle-recovery-option[data-dragging]")).toHaveCount(1);
+    };
+    await drag();
+    await page.keyboard.press("Escape");
+    await page.mouse.up();
+    await expect(names.first()).toHaveText("青铜果实");
+    await expect(quartz).toBeChecked({ checked: quartzSelected });
+    // Wait for the cancelled drag to settle before picking the card up again.
+    await cards.nth(3).hover();
+    await drag();
+    await page.mouse.up();
+    await expect(names).toHaveText(["圣晶石", "青铜果实", "黄金果实", "赤铜果实", "白银果实"]);
+    await expect(quartz).toBeChecked({ checked: quartzSelected });
+    if (!quartzSelected) {
+      await quartzCard.click();
+      await expect(quartz).toBeChecked();
+    }
+    await expect(gold).toBeChecked();
+    await expect(limit).toHaveValue("7");
+    await gold.press("ArrowRight");
+    await expect(names.nth(3)).toHaveText("黄金果实");
+    await expect(gold).toBeFocused();
+    await expect(limit).toHaveValue("7");
+    const silver = cards.last();
+    await silver.hover();
+    const point = (await silver.boundingBox())!;
+    await page.mouse.down();
+    await page.mouse.move(point.x + point.width / 2 + 12, point.y + point.height / 2);
+    await page.mouse.up();
+    await expect(names.last()).toHaveText("白银果实");
+    await expect(page.getByRole("checkbox", { name: /白银果实/ })).not.toBeChecked();
+    await expect(cards.first()).toHaveText("圣晶石+100% 行动力");
+  });
+}
+
+for (const view of [desktop, narrow]) {
+  test(`resource-progress layout ${view.width}`, async ({ page }) => {
+    await renderStory(page, "resource-progress--long-name", view);
+    await expectTextFits(page.locator(".resource-progress-heading span"), false);
+    await expectTextFits(page.locator(".resource-progress-heading strong, .resource-progress-metrics span"));
+    await expectTextFits(page.getByRole("button", { name: "取消下载" }));
+    const row = page.locator(".settings-resource-row");
+    expect(await row.evaluate(el => el.scrollWidth <= el.clientWidth + 1)).toBe(true);
+    await renderStory(page, "resource-progress--unknown-size", view);
+    await expect(page.getByText("5.0 MB/s")).toBeVisible();
+    await expect(page.getByText("5.0 MB/s")).toBeInViewport({ ratio: 1 });
+    const preview = page.locator(".mash-preview-content");
+    expect(await preview.evaluate(el => el.scrollWidth <= el.clientWidth + 1)).toBe(true);
+    await expect(page.getByRole("progressbar")).not.toHaveAttribute("value");
+  });
+}
+
+for (const view of [desktop, compact, narrow]) {
+  test(`grand normal attack automatic swap ${view.width}`, async ({ page }) => {
+    await renderStory(page, "command-cards--grand-automatic-swap", view);
+    const draft = page.locator(".command-attack-draft");
+    const incoming = draft.getByRole("button", { name: "德雷克" });
+    await expect(draft.locator(".command-actor-choice")).toHaveCount(4);
+    await expect(incoming).toBeInViewport();
+    expect(await draft.evaluate(el => el.scrollWidth <= el.clientWidth + 1)).toBe(true);
+    await incoming.click();
+    await draft.getByRole("button", { name: "宝具" }).click();
+    await expect(page.getByRole("button", { name: "德雷克 宝具" })).toBeVisible();
+  });
+
+  test(`grand normal attack ${view.width}`, async ({ page }) => {
+    await renderStory(page, "command-cards--grand-normal-attack", view);
+    const modes = page.getByRole("group", { name: "攻击模式" });
+    // The decorative diamond intentionally extends below the button border.
+    // Measure just the text against each button, excluding that absolute child.
+    const clipped = await modes.getByRole("button").evaluateAll(buttons => buttons.filter(button => {
+      const label = document.createRange();
+      label.selectNodeContents(button.lastChild!);
+      const text = label.getBoundingClientRect();
+      const bounds = button.getBoundingClientRect();
+      return label.getClientRects().length !== 1 || text.left < bounds.left || text.right > bounds.right
+        || text.top < bounds.top || text.bottom > bounds.bottom;
+    }).map(button => button.textContent));
+    expect(clipped).toEqual([]);
+    await expect(modes.getByRole("button", { name: "普通出卡" })).toHaveAttribute("aria-pressed", "true");
+    const row = page.locator(".command-attack-row").filter({ hasText: "德雷克" });
+    await expect(row.getByRole("button", { name: "重新选择德雷克" })).toBeInViewport();
+    await expect(row.getByRole("button", { name: "更换纹章，纹章：人类" })).toBeInViewport();
+    expect(await row.evaluate(el => el.scrollWidth <= el.clientWidth + 1)).toBe(true);
+  });
 }
 
 for (const view of [large, narrow]) {

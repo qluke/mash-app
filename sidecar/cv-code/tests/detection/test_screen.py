@@ -13,17 +13,78 @@ from ..cv_helpers import _gradient_patch, _make_bgr_image, _save_image
 from ..paths import DATA_DIR, SCREENSHOTS, SERVERS
 
 
-def _load_friend_request_assets(cv_session):
+def _load_screen_assets(cv_session, server="cn"):
     resources = SERVERS
     cv_session.store.load_templates(str(resources / "shared/templates"), key_prefix="shared")
-    cv_session.store.load_templates(str(resources / "cn/templates"), append=True)
+    cv_session.store.load_templates(str(resources / server / "templates"), append=True)
     cv_session.settings.load_config(str(resources / "shared/cv.json"))
-    cv_session.settings.load_config(str(resources / "cn/cv.json"), merge=True)
+    cv_session.settings.load_config(str(resources / server / "cv.json"), merge=True)
+
+
+@pytest.mark.parametrize(
+    ("server", "fixture"),
+    [
+        ("cn", SCREENSHOTS / "ap_recovery/cn_new_item_label.png"),
+        ("jp", SCREENSHOTS / "ap_recovery/jp_disabled_row.png"),
+        ("tw", DATA_DIR / "tw/ap_recovery.jpg"),
+    ],
+)
+def test_ap_recovery_list_has_priority_over_background_screens(cv_session, server, fixture):
+    _load_screen_assets(cv_session, server)
+    screens = cv_session.settings.config["screens"]
+    priority = screens["APRecovery"]["detect"].get("priority", 0)
+    for background in ("Battle", "BattleResultContinue"):
+        assert priority > screens[background]["detect"].get("priority", 0)
+    image = cv2.resize(cv2.imread(str(fixture)), (1920, 1080), interpolation=cv2.INTER_AREA)
+    assert cv_screen._detect_screen(cv_session.settings, cv_session.store, image)["screen"] == "APRecovery"
+
+
+@pytest.mark.parametrize("item", ["gold", "silver", "bronze", "copper", "saint_quartz"])
+@pytest.mark.parametrize("size", [(1920, 1080), (1600, 896), (1280, 720), (768, 432)])
+def test_ap_recovery_confirmation_covers_the_battle_hud(cv_session, item, size):
+    _load_screen_assets(cv_session)
+    image = cv2.imread(str(SCREENSHOTS / f"ap_recovery/cn_{item}_dialog.png"))
+    # At 768×432 the background battle scores higher than the visible gold apple dialog title.
+    image = cv2.resize(image, size, interpolation=cv2.INTER_AREA)
+    assert cv_screen._detect_screen(cv_session.settings, cv_session.store, image)["screen"] == "APRecovery"
+
+
+def test_battle_without_ap_recovery_dialog_still_routes_to_battle(cv_session):
+    _load_screen_assets(cv_session)
+    image = cv2.imread(str(SCREENSHOTS / "battle/scene/cn_wave_counter.png"))
+    assert cv_screen._detect_screen(cv_session.settings, cv_session.store, image)["screen"] == "Battle"
+
+
+@pytest.mark.parametrize(
+    "size", [(2560, 1440), (1920, 1080), (1600, 896), (1280, 720), (854, 480), (768, 432)]
+)
+def test_servant_inventory_full_dialog_is_detected(cv_session, size):
+    _load_screen_assets(cv_session)
+    image = cv2.imread(str(SCREENSHOTS / "battle_result/cn_servant_inventory_full.png"))
+    image = cv2.resize(image, size, interpolation=cv2.INTER_AREA)
+    result = cv_screen._detect_screen(cv_session.settings, cv_session.store, image)
+    assert result["screen"] == "ServantInventoryFull"
+
+
+def test_servant_inventory_full_takes_priority_over_a_visible_repeat_button(cv_session):
+    _load_screen_assets(cv_session)
+    image = cv2.imread(str(SCREENSHOTS / "battle_result/cn_servant_inventory_full.png"))
+    image = cv2.resize(image, (2560, 1440))
+    # Give the background a perfect match, even stronger than the scaled dialog title.
+    button = cv2.imread(str(SERVERS / "cn/templates/battle-result/text_battle_result_continue.png"))
+    h, w = button.shape[:2]
+    image[1130:1130 + h, 1520:1520 + w] = button
+    result = cv_screen._detect_screen(cv_session.settings, cv_session.store, image)
+    assert result["screen"] == "ServantInventoryFull"
+
+    image[265:380, 1000:1530] = 0
+    result = cv_screen._detect_screen(cv_session.settings, cv_session.store, image)
+    assert result["screen"] == "BattleResultContinue"
 
 
 @pytest.mark.parametrize("size", ((2560, 1440), (1920, 1080), (1280, 720)))
 def test_friend_limit_dialog_is_detected_over_the_friend_request_page(cv_session, size):
-    _load_friend_request_assets(cv_session)
+    _load_screen_assets(cv_session)
 
     fixture = SCREENSHOTS / "battle_result/cn_friend_limit.png"
     image = cv2.imread(str(fixture))
@@ -66,7 +127,7 @@ def test_friend_limit_dialog_is_detected_over_the_friend_request_page(cv_session
     ),
 )
 def test_friend_limit_probe_does_not_match_other_result_pages(cv_session, filename):
-    _load_friend_request_assets(cv_session)
+    _load_screen_assets(cv_session)
 
     fixture = SCREENSHOTS / filename
     image = cv2.imread(str(fixture))
@@ -82,7 +143,7 @@ def test_friend_limit_probe_does_not_match_other_result_pages(cv_session, filena
 
 
 def test_friend_limit_message_and_close_button_are_independent_probes(cv_session):
-    _load_friend_request_assets(cv_session)
+    _load_screen_assets(cv_session)
 
     fixture = SCREENSHOTS / "battle_result/cn_friend_limit.png"
     image = cv2.imread(str(fixture))
@@ -788,6 +849,25 @@ class TestDetectScreen:
         assert result["bondLevelAfter"] == expected_level, result.get("diagnostics")
         assert result["confidence"]["bondLevelAfter"] >= 0.85
 
+    def test_bond_level_reader_reports_every_servant_sharing_the_name(self, cv_session):
+        resources = SERVERS / "cn"
+        cv_session.store.load_templates(str(resources / "templates"))
+        cv_session.settings.load_config(str(resources / "cv.json"))
+        cv_session.catalogs.servant_catalog_cache = [
+            {"id": 302700, "collectionNo": 146, "className": "lancer", "nameCN": "美杜莎"},
+            {"id": 100, "collectionNo": 2, "className": "saber", "nameCN": "阿尔托莉雅·潘德拉贡"},
+            {"id": 200, "collectionNo": 384, "className": "saber", "nameCN": "美杜莎"},
+        ]
+        image = cv2.imread(str(SCREENSHOTS / "battle_result/cn_bond_level_up_10_medusa_saber.jpg"))
+        assert image is not None
+
+        result = cv_bond._read_bond_level_up(
+            cv_session.catalogs, cv_session.ocr_service, cv_session.settings, cv_session.store, image
+        )
+
+        assert result["bondLevelAfter"] == 10
+        assert result["servantCollectionNos"] == [146, 384]
+
     @pytest.mark.parametrize("server", ["cn", "jp"])
     @pytest.mark.parametrize("level", [1, 9, 10, 11, 12, 13, 14, 15])
     @pytest.mark.parametrize("width", [1920, 2560])
@@ -1000,6 +1080,48 @@ class TestDetectScreen:
         )
         assert result["screen"] == "BattleResultBondLevelUp"
         assert result["score"] >= 0.85
+
+    @pytest.mark.parametrize("name", ["cn_bond_ce", "cn_bond_ce_sparkle"])
+    @pytest.mark.parametrize("size", [(1920, 1080), (1280, 720), (1600, 900), (2560, 1440)])
+    def test_cn_bond_ce_page_detects_real_capture(self, cv_session, name, size):
+        """Reaching bond level 10 opens a page only its close button leaves."""
+        cv_session.store.load_templates(str(SERVERS / "cn/templates"))
+        cv_session.settings.load_config(str(SERVERS / "cn/cv.json"))
+        img = cv2.imread(str(SCREENSHOTS / f"battle_result/{name}.jpg"))
+        frame = cv2.resize(img, size, interpolation=cv2.INTER_AREA)
+        result = cv_screen._detect_screen(cv_session.settings, cv_session.store, frame)
+        assert result["screen"] == "BattleResultBondCe"
+
+    def test_cn_bond_ce_page_needs_both_the_close_button_and_the_subtitle(self, cv_session):
+        """Servant details share the close button but show the class instead."""
+        cv_session.store.load_templates(str(SERVERS / "cn/templates"))
+        cv_session.settings.load_config(str(SERVERS / "cn/cv.json"))
+        page = cv2.imread(str(SCREENSHOTS / "battle_result/cn_bond_ce.jpg"))
+        servant = page.copy()
+        title = cv2.imread(str(SCREENSHOTS / "bond_limit/cn_detail_at_cap.jpg"))
+        servant[:144, 1052:1904] = title[:144, 1052:1904]
+        no_close = page.copy()
+        no_close[:120, :120] = 0
+        for frame in (servant, no_close):
+            result = cv_screen._detect_screen(
+                cv_session.settings, cv_session.store, frame, ["BattleResultBondCe"]
+            )
+            assert result["screen"] == "Unknown"
+
+    def test_cn_bond_ce_page_is_not_reported_for_other_captures(self, cv_session):
+        cv_session.store.load_templates(str(SERVERS / "cn/templates"))
+        cv_session.settings.load_config(str(SERVERS / "cn/cv.json"))
+        captures = [
+            path
+            for path in SCREENSHOTS.rglob("*")
+            if path.suffix in (".jpg", ".png") and not path.stem.startswith("cn_bond_ce")
+        ]
+        assert captures
+        for path in captures:
+            result = cv_screen._detect_screen(
+                cv_session.settings, cv_session.store, cv2.imread(str(path)), ["BattleResultBondCe"]
+            )
+            assert result["screen"] == "Unknown", path
 
     def test_jp_battle_result_bond_level_up_detects_real_capture(self, cv_session):
         """JP bond level-up text sits higher than CN, while the battle HUD

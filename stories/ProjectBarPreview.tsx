@@ -15,6 +15,7 @@ const names = [
   "素材收集",
 ];
 const makeProjects = (labels: string[]): Project[] => labels.map((name, i) => ({
+  apRecoveryOrder: ["gold", "silver", "bronze", "copper", "rainbow"],
   id: String(i), name, advancedMode: false, supportServantId: null,
   slots: createInitialProjectSlots(), repeatMission: false,
 }));
@@ -52,6 +53,9 @@ export function ProjectBarPreview({ longName = false, disabled = false, sample =
   return <>
     <ProjectBar
       {...actions}
+      grandClassDefinitions={[
+        { id: "saber", label: "剑阶冠位", servantClass: "Saber", roles: [], cardPriorityEnabled: true, autoOrderChangeRoles: [], validationMessage: "" },
+      ]}
       onOpenProjectSettings={() => setSettings(true)}
       autofill={{
         server: "CN", assetRevision: 0, servants: [], craftEssences: [],

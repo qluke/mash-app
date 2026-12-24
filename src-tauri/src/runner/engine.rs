@@ -214,7 +214,36 @@ impl Runner {
                 return Ok(());
             }
 
-            self.settlement.observe(screen);
+            if let Some(completed) = self.settlement.observe(screen, &self.config, &self.run) {
+                self.emit_run_progress();
+                if matches!(screen, Screen::SupportSelect | Screen::TeamConfirm) {
+                    self.emit(
+                        &screen.to_string(),
+                        &format!("结算后已返回战前页面，补记上一轮（已完成 {completed} 轮）"),
+                    );
+                    if !self.advance_regular_quest(screen) {
+                        self.emit("", "自动化已完成");
+                        return Ok(());
+                    }
+                }
+            }
+
+            if self.handle_quest_return(screen)? {
+                if matches!(*self.run.state.lock().unwrap(), RunnerState::Error { .. }) {
+                    return Ok(());
+                }
+                if matches!(*self.run.state.lock().unwrap(), RunnerState::Finished) {
+                    self.emit("", "自动化已完成");
+                    return Ok(());
+                }
+                unknown_count = 0;
+                battle_step!(
+                    self,
+                    "battle.poll_wait",
+                    support_trace.wait_for_poll(POLL_INTERVAL)
+                );
+                continue;
+            }
 
             match screen {
                 Screen::RankUpQuest => {
@@ -302,6 +331,11 @@ impl Runner {
                     last_detected_screen = screen;
                     self.handle_battle_result_bond()?;
                 }
+                Screen::BattleResultBondCe => {
+                    unknown_count = 0;
+                    last_detected_screen = screen;
+                    self.handle_battle_result_bond_ce()?;
+                }
                 Screen::BattleResultExp => {
                     unknown_count = 0;
                     last_detected_screen = screen;
@@ -321,6 +355,15 @@ impl Runner {
                     unknown_count = 0;
                     last_detected_screen = screen;
                     self.handle_battle_result_continue()?;
+                }
+                Screen::ServantInventoryFull => {
+                    self.run
+                        .finish_with_reason(BattleStopReason::ServantInventoryFull);
+                    self.emit_warn(
+                        "ServantInventoryFull",
+                        "从者数已超上限，自动化已停止。请至少留出 1 个从者空位后重新启动。",
+                    );
+                    return Ok(());
                 }
                 Screen::APRecovery => {
                     unknown_count = 0;
@@ -454,6 +497,13 @@ impl Runner {
     /// Consume transient screen observations after a successful start tap.
     /// Keep the normal screen router from treating them as fresh setup pages.
     pub(super) fn handle_battle_load_screen(&mut self, screen: Screen) -> AutomationResult<bool> {
+        let (origin, skip_reason) = match self.battle.flow {
+            BattleFlowState::AwaitingBattleLoad {
+                source: BattleLoadSource::SupportSelect,
+                ..
+            } => ("SupportSelect", "选完助战后等待进入战斗"),
+            _ => ("TeamConfirm", "开始任务后等待进入战斗"),
+        };
         Ok(
             match self
                 .transition_battle_flow(BattleFlowEvent::BattleLoadObserved {
@@ -466,7 +516,17 @@ impl Runner {
             {
                 BattleLoadGate::NotWaiting => false,
                 BattleLoadGate::Waiting => {
-                    self.emit("TeamConfirm", "等待进入战斗页面…");
+                    self.emit(origin, "等待进入战斗页面…");
+                    true
+                }
+                BattleLoadGate::SkipAnimation => {
+                    if !self.is_cancelled() {
+                        battle_step!(
+                            self,
+                            "battle.skip_animation",
+                            self.tap_skip_animation_button(skip_reason)
+                        );
+                    }
                     true
                 }
                 BattleLoadGate::RetryLoading => {
@@ -489,7 +549,7 @@ impl Runner {
                     self.transition_lifecycle(RunnerLifecycleEvent::Failed {
                         message: message.into(),
                     });
-                    self.emit("TeamConfirm", &format!("{message}，已停止"));
+                    self.emit(origin, &format!("{message}，已停止"));
                     self.save_recognition_failure(message);
                     true
                 }

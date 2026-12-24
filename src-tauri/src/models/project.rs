@@ -1,6 +1,9 @@
 //! Persisted project, support, Grand, recognition, and catalog wire models.
 
-use crate::runner::{ApRecoveryItem, ApRecoveryLimits};
+use crate::runner::{ApRecoveryItem, ApRecoveryLimits, ApRecoveryOrder};
+
+/// Bond caps a lantern can open. Every servant starts with a cap of 10.
+pub(crate) const BOND_LIMIT_TARGETS: std::ops::RangeInclusive<u32> = 11..=15;
 
 /// One cell of the team-builder grid. The frontend stores six of these per
 /// project (5 servant slots + 1 support slot) along with their order, so
@@ -41,6 +44,11 @@ pub struct ProjectSlot {
     pub owned_grand_craft_essence_id: Option<u32>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub owned_grand_craft_essence_mlb: Option<bool>,
+    /// Bond cap to raise this owned servant to, one Chaldea Lantern each time
+    /// the current cap is reached. `None` never spends one. A local
+    /// preference: it never leaves through a share code.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub bond_limit_target: Option<u32>,
     /// Ordered allow-list used by ordinary support selection. Legacy
     /// projects only carry `craft_essence_id`; normalization migrates that
     /// value into this list. The UI and runner cap it at ten unique ids.
@@ -79,6 +87,7 @@ pub(crate) fn default_project_slots() -> Vec<ProjectSlot> {
         owned_grand_bond_craft_essence_id: None,
         owned_grand_craft_essence_id: None,
         owned_grand_craft_essence_mlb: None,
+        bond_limit_target: None,
         craft_essence_ids: Vec::new(),
         craft_essence_multi_select: false,
         craft_essence_mlb_required: true,
@@ -430,7 +439,9 @@ pub struct Project {
     /// Persisted run count used when `repeat_mode == Count`.
     #[serde(default)]
     pub repeat_count: Option<u32>,
-    /// Persisted AP recovery items in UI priority order.
+    #[serde(default)]
+    pub ap_recovery_order: ApRecoveryOrder,
+    /// Selected items only. Their priority comes from ap_recovery_order.
     #[serde(default)]
     pub ap_recovery_items: Vec<ApRecoveryItem>,
     /// Persisted per-run use caps. Missing/null item limits mean unlimited.

@@ -10,10 +10,12 @@ use super::*;
 // ---------------------------------------------------------------------------
 
 pub(crate) struct BattleState {
+    pub(crate) observed_party: Option<ObservedPartyState>,
     /// Explicit finite state for the battle runner's screen/action flow.
     /// Counters below are context carried by this state machine; transient
     /// "where are we in the flow?" facts live in `flow` instead of booleans.
     pub(crate) flow: BattleFlowState,
+    pub(super) speed_wait: BattleSpeedWait,
     /// Submission/last skip time while waiting for attack animations. Cleared
     /// as soon as Battle becomes actionable or another page is recognized.
     attack_animation_skip_at: Option<Instant>,
@@ -106,7 +108,9 @@ impl GrandSceneProgress {
 impl BattleState {
     pub(crate) fn new() -> Self {
         Self {
+            observed_party: None,
             flow: BattleFlowState::PreBattle,
+            speed_wait: BattleSpeedWait::default(),
             attack_animation_skip_at: None,
             current_scene_index: 0,
             current_turn_index: 0,
@@ -139,8 +143,14 @@ impl BattleState {
     pub(crate) fn transition(&mut self, event: BattleFlowEvent) -> BattleFlowTransition {
         let transition = battle_flow_transition(self.flow, event);
         if transition.accepted {
+            if matches!(event, BattleFlowEvent::PostAttackHudResolved) {
+                if let Some(party) = &mut self.observed_party {
+                    party.resolve_attack();
+                }
+            }
             self.flow = transition.next;
             if let BattleFlowEvent::AttackCardsSubmitted { at } = event {
+                self.speed_wait = BattleSpeedWait::default();
                 self.attack_animation_skip_at = Some(at);
             } else if !matches!(self.flow, BattleFlowState::AwaitingAttackResolution { .. }) {
                 self.attack_animation_skip_at = None;
@@ -167,7 +177,7 @@ impl BattleState {
         let Some(last_at) = self.attack_animation_skip_at else {
             return false;
         };
-        if at.saturating_duration_since(last_at) < Duration::from_secs(1) {
+        if at.saturating_duration_since(last_at) < ANIMATION_SKIP_INTERVAL {
             return false;
         }
         self.attack_animation_skip_at = Some(at);
@@ -192,9 +202,8 @@ impl BattleState {
 
     pub(crate) fn restart_load_wait(&mut self, at: Instant) {
         if let BattleFlowState::AwaitingBattleLoad { ref mut wait, .. } = self.flow {
-            wait.last_tap_at = at;
+            wait.restart_timers(at);
             wait.polls = 0;
-            wait.team_confirm_polls = 0;
         }
     }
 
@@ -271,6 +280,7 @@ pub(crate) enum BattleFlowState {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum BattleLoadSource {
     TeamConfirm,
+    SupportSelect,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -315,20 +325,23 @@ pub(crate) fn battle_flow_transition(
 ) -> BattleFlowTransition {
     let mut battle_load_gate = None;
     let next = match (state, event) {
-        (
-            BattleFlowState::AwaitingBattleLoad { mut wait, .. },
-            BattleFlowEvent::QuestStartTapped { source, at },
-        ) => {
-            wait.last_tap_at = at;
-            wait.tap_attempts += 1;
-            wait.team_confirm_polls = 0;
-            Some(BattleFlowState::AwaitingBattleLoad { source, wait })
-        }
-        (BattleFlowState::PreBattle, BattleFlowEvent::QuestStartTapped { source, at }) => {
-            Some(BattleFlowState::AwaitingBattleLoad {
-                source,
-                wait: BattleLoadWait::new(at),
-            })
+        (_, BattleFlowEvent::QuestStartTapped { source, at }) => {
+            let wait = match (state, source) {
+                (BattleFlowState::PreBattle, _) => Some(BattleLoadWait::new(at)),
+                (
+                    BattleFlowState::AwaitingBattleLoad {
+                        source: BattleLoadSource::TeamConfirm,
+                        mut wait,
+                    },
+                    BattleLoadSource::TeamConfirm,
+                ) => {
+                    wait.restart_timers(at);
+                    wait.tap_attempts += 1;
+                    Some(wait)
+                }
+                _ => None,
+            };
+            wait.map(|wait| BattleFlowState::AwaitingBattleLoad { source, wait })
         }
         (
             BattleFlowState::AwaitingBattleLoad { source, wait },
@@ -402,13 +415,15 @@ pub(crate) fn battle_flow_transition(
     }
 }
 
+const ANIMATION_SKIP_INTERVAL: Duration = Duration::from_secs(1);
 const QUEST_START_RETRY_DELAY: Duration = Duration::from_secs(3);
 const QUEST_START_STABLE_POLLS: u32 = 2;
 const QUEST_START_MAX_TAP_ATTEMPTS: u32 = 3;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) struct BattleLoadWait {
-    last_tap_at: Instant,
+    last_start_at: Instant,
+    last_skip_at: Instant,
     tap_attempts: u32,
     polls: u32,
     team_confirm_polls: u32,
@@ -421,7 +436,8 @@ pub(crate) struct BattleLoadWait {
 impl BattleLoadWait {
     pub(crate) fn new(at: Instant) -> Self {
         Self {
-            last_tap_at: at,
+            last_start_at: at,
+            last_skip_at: at,
             tap_attempts: 1,
             polls: 0,
             team_confirm_polls: 0,
@@ -429,12 +445,19 @@ impl BattleLoadWait {
             retried_loading: false,
         }
     }
+
+    fn restart_timers(&mut self, at: Instant) {
+        self.last_start_at = at;
+        self.last_skip_at = at;
+        self.team_confirm_polls = 0;
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum BattleLoadGate {
     NotWaiting,
     Waiting,
+    SkipAnimation,
     RetryStart { attempt: u32 },
     RetryLoading,
     TimedOut,
@@ -448,18 +471,21 @@ fn observe_battle_load_wait(
     at: Instant,
     timeout_count: u32,
 ) -> (BattleFlowState, BattleLoadGate) {
-    // Only an actual destination or the AP dialog releases the start guard.
-    // Other screen labels can be transient misclassifications while loading.
+    // A support tap can start the fight directly or lead to setup. Let the
+    // normal router handle known pages, including team verification.
     match screen {
         Screen::Battle => return (BattleFlowState::BattleReady, BattleLoadGate::NotWaiting),
         Screen::Attack => return (BattleFlowState::AttackScreen, BattleLoadGate::NotWaiting),
+        _ if source == BattleLoadSource::SupportSelect && screen != Screen::Unknown => {
+            return (BattleFlowState::PreBattle, BattleLoadGate::NotWaiting)
+        }
         Screen::APRecovery => return (BattleFlowState::PreBattle, BattleLoadGate::NotWaiting),
         _ => {}
     }
 
     wait.polls = wait.polls.saturating_add(1);
     wait.team_confirm_polls = if screen == Screen::TeamConfirm
-        && at.saturating_duration_since(wait.last_tap_at) >= QUEST_START_RETRY_DELAY
+        && at.saturating_duration_since(wait.last_start_at) >= QUEST_START_RETRY_DELAY
     {
         wait.team_confirm_polls.saturating_add(1)
     } else {
@@ -485,6 +511,11 @@ fn observe_battle_load_wait(
                 attempt: wait.tap_attempts + 1,
             }
         }
+    } else if screen == Screen::Unknown
+        && at.saturating_duration_since(wait.last_skip_at) >= ANIMATION_SKIP_INTERVAL
+    {
+        wait.last_skip_at = at;
+        BattleLoadGate::SkipAnimation
     } else {
         BattleLoadGate::Waiting
     };

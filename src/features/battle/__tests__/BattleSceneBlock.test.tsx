@@ -72,6 +72,26 @@ describe("BattleSceneBlock staged action editor", () => {
     expect(screen.getAllByRole("button", { name: /敌人/ })).toHaveLength(6);
   });
 
+  it("distinguishes the last preparation target from an optional attack override", async () => {
+    const user = userEvent.setup();
+    const onChange = vi.fn();
+    const scene = makeScene({ preparationActions: [
+      { id: "first", type: "enemyTarget", target: "enemy_1" },
+      { id: "second", type: "enemyTarget", target: "enemy_2" },
+      { id: "skill", type: "servant", servant: "servant_1", skill: "skill_1", target: null },
+    ] });
+    const renderStep = (turn: BattleTurn) =>
+      <BattleSceneBlock step="enemy" scene={turn} partyServants={PARTY} onChange={onChange} />;
+    const { rerender } = renderWithTheme(renderStep(scene));
+    expect(screen.getByText("准备阶段最后选中敌人 2，攻击前不再选敌")).toBeVisible();
+    expect(screen.getByRole("button", { name: "清除目标" })).toBeDisabled();
+    await user.click(screen.getByRole("button", { name: "敌人 3" }));
+    rerender(renderStep(onChange.mock.calls[0][0]));
+    expect(screen.getByText("准备阶段最后选中敌人 2，攻击前选择敌人 3")).toBeVisible();
+    await user.click(screen.getByRole("button", { name: "清除目标" }));
+    expect(onChange.mock.calls[1][0]).toMatchObject({ enemyTarget: null, preparationActions: scene.preparationActions });
+  });
+
   it("edits an existing skill without appending it or changing its identity", async () => {
     const user = userEvent.setup(); const onChange = vi.fn();
     const original = {type:"servant" as const,id:"existing",servant:"servant_1",skill:"skill_1",target:null};
@@ -435,6 +455,8 @@ describe("BattleSceneBlock staged action editor", () => {
     const user = userEvent.setup();
     renderWithTheme(
       <BattleSceneBlock
+        preview={{ start: [0, 1, 2, 3, 4, 5], controlCount: 0,
+          actions: [[0, 1, 2, 3, 4, 5], [3, 1, 2, 0, 4, 5]], attack: [3, 1, 2, 0, 4, 5] }}
         scene={makeScene({
           preparationActions: [
             {
@@ -467,6 +489,8 @@ describe("BattleSceneBlock staged action editor", () => {
     const onChange = vi.fn();
     renderWithTheme(
       <BattleSceneBlock
+        preview={{ start: [0, 1, 2, 3, 4, 5], controlCount: 0,
+          actions: [[0, 1, 2, 3, 4, 5], [3, 1, 2, 0, 4, 5]], attack: [3, 1, 2, 0, 4, 5] }}
         scene={makeScene({
           preparationActions: [
             {
@@ -702,39 +726,63 @@ describe("BattleSceneBlock staged action editor", () => {
     ]);
   });
 
-  it("uses the post-NP replacement lineup when setting later attack rows", async () => {
+  it("keeps the original NP owner for later fixed and fallback cards", async () => {
     const user = userEvent.setup();
     const onChange = vi.fn();
-    renderWithTheme(
-      <BattleSceneBlock
-        scene={makeScene({
-          attackPriority: [
-            { id: "atk_1", card: "servant_1_np" },
-            { id: "atk_2", card: null },
-            { id: "atk_3", card: null },
-          ],
-        })}
-        partyServants={[ARASH, PARTY[1], PARTY[2], PARTY[3], PARTY[4], PARTY[5]]}
-        onChange={onChange}
-      />
-    );
+    const lineup = [ARASH, ...PARTY.slice(1)];
+    const members = lineup.map((servant, index) => ({ memberId: `slot-${index}`, servant, isSupport: index === 0 }));
+    const scene = makeScene({ attackPriority: [{ id: "np", card: "servant_1_np" }] });
+    renderWithTheme(<BattleSceneBlock step="attack" scene={scene} partyServants={lineup} partyMembers={members} onChange={onChange} />);
 
-    expect(screen.getByRole("button", { name: "阿拉什 宝具" })).toBeInTheDocument();
+    for (const [index, button] of [[1, "未设置攻击"], [3, "添加一项新的行动"]] as const) {
+      await user.click(screen.getAllByRole("button", { name: button })[0]);
+      expect(screen.queryByRole("button", { name: "丁" })).not.toBeInTheDocument();
+      await user.click(screen.getByRole("button", { name: "阿拉什" }));
+      await user.click(screen.getByRole("button", { name: "红卡" }));
+      const saved = onChange.mock.lastCall![0] as BattleTurn;
+      expect(saved.attackPriority[index]).toMatchObject({
+        card: "servant_1_buster", memberId: "slot-0", servantId: 16, isSupport: true,
+      });
+    }
+  });
 
-    await user.click(screen.getAllByRole("button", { name: "未设置攻击" })[0]);
-
-    expect(screen.getByRole("button", { name: "丁" })).toBeInTheDocument();
-    expect(screen.getByRole("button", { name: "乙" })).toBeInTheDocument();
-    expect(screen.getByRole("button", { name: "丙" })).toBeInTheDocument();
-    expect(screen.queryByRole("button", { name: "阿拉什" })).not.toBeInTheDocument();
-
-    await user.click(screen.getByRole("button", { name: "丁" }));
-    await user.click(screen.getByRole("button", { name: "红卡" }));
-
-    const next = onChange.mock.calls[0][0] as BattleTurn;
-    expect(next.attackPriority[1]).toMatchObject({
-      card: "servant_1_buster",
+  it.each(["暴击模式", "高级模式"])("preserves the hidden NP without replaying it in %s", async mode => {
+    const user = userEvent.setup();
+    const onChange = vi.fn();
+    const lineup = [makeServant(478, "泳装莉莉丝"), PARTY[1], PARTY[2], ARASH, PARTY[4], PARTY[5]];
+    const members = lineup.map((servant, index) => ({ memberId: `slot-${index}`, servant, isSupport: index === 2 }));
+    const first = makeScene({
+      attackMode: "normal",
+      preparationActions: [{
+        type: "servant", id: "lilith-s3", servant: "servant_1", skill: "skill_3", target: null,
+        skillSelection: { type: "SelectAddInfo", index: 1, optionCount: 2 },
+      }],
+      attackPriority: [{ id: "np", card: "servant_1_np" }],
     });
+    const renderTurn = (scene: BattleTurn) => <BattleSceneBlock step="attack" scene={scene}
+      partyServants={lineup} partyMembers={members} turnAttackModesEnabled onChange={onChange} />;
+    const nextTurn = (order: (number | null)[]) => <BattleSceneBlock step="attack"
+      scene={makeScene({ attackPriority: [{ id: "np2", card: "servant_1_np" }] })}
+      preview={{ start: order, actions: [order], attack: order, controlCount: 0 }}
+      partyServants={lineup} partyMembers={members} turnAttackModesEnabled onChange={onChange} />;
+    const { rerender } = renderWithTheme(renderTurn(first));
+
+    await user.click(screen.getByRole("button", { name: mode }));
+    const switched = onChange.mock.lastCall![0] as BattleTurn;
+    expect(switched.attackPriority).toEqual(first.attackPriority);
+    rerender(nextTurn([0, 1, 2, 3, 4, 5]));
+    expect(screen.getByRole("button", { name: "重新选择泳装莉莉丝" })).toBeInTheDocument();
+
+    rerender(renderTurn(switched));
+    await user.click(screen.getByRole("button", { name: "普通模式" }));
+    const restored = onChange.mock.lastCall![0] as BattleTurn;
+    expect(restored.attackMode).toBe("normal");
+    rerender(nextTurn([3, 1, 2, 4, 5, null]));
+    expect(screen.getByRole("button", { name: "重新选择阿拉什" })).toBeInTheDocument();
+    rerender(renderTurn(restored));
+    await user.click(screen.getAllByRole("button", { name: "未设置攻击" })[0]);
+    expect(screen.getByRole("button", { name: "泳装莉莉丝" })).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "阿拉什" })).not.toBeInTheDocument();
   });
 
   it("clears a fixed attack chain row without removing it", async () => {
@@ -953,6 +1001,8 @@ describe("BattleSceneBlock staged action editor", () => {
   it("displays Waver member actions after Order Change brings him forward", () => {
     const { container } = renderWithTheme(
       <BattleSceneBlock
+        preview={{ start: [0, 1, 2, 3, 4, 5], controlCount: 0,
+          actions: [[0, 1, 2, 3, 4, 5], [0, 3, 2, 1, 4, 5], [0, 3, 2, 1, 4, 5], [0, 3, 2, 1, 4, 5], [0, 3, 2, 1, 4, 5]], attack: [0, 3, 2, 1, 4, 5] }}
         scene={makeScene({
           preparationActions: [
             {

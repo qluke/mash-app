@@ -7,6 +7,7 @@ mod ap_recovery;
 mod attack;
 #[cfg(dev)]
 mod battle_trace;
+mod bond_limit;
 mod config;
 mod coords;
 mod diagnostics;
@@ -30,6 +31,7 @@ pub(crate) use actions::*;
 #[cfg(test)]
 pub(crate) use ap_recovery::*;
 pub(crate) use attack::*;
+use bond_limit::BondLimitRuntime;
 use config::GrandServantRuntimeConfig;
 pub use config::*;
 pub(crate) use coords::*;
@@ -210,7 +212,9 @@ pub struct Runner {
     /// and replay the same targets without repeating command-card/NP CV.
     last_attack_plan: Option<AttackRetryPlan>,
     statistics: RunStatistics,
+    ap_recovery_page: Option<ap_recovery::ApRecoveryPage>,
     settlement: Settlement,
+    bond_limit: BondLimitRuntime,
     /// Pluggable touch-injection backend (see `touch::TouchBackend`).
     /// Bound to the same device as the recognition stream.
     /// The runner just calls `tap` / `swipe` /
@@ -247,6 +251,7 @@ impl Runner {
         } = plan;
         let rank_up_quest = config.rank_up_quest.clone().map(RankUpQuestRuntime::new);
         let interlude = config.interlude.map(InterludeRuntime::new);
+        let bond_limit = BondLimitRuntime::new(&config, server);
         Self {
             device,
             touch,
@@ -278,7 +283,10 @@ impl Runner {
             battle_trace: battle_trace::BattleTrace::new(run_id),
             last_attack_plan: None,
             statistics: RunStatistics::new(run_recorder),
+            // A run can start with an already scrolled recovery list on screen.
+            ap_recovery_page: None,
             settlement: Settlement::default(),
+            bond_limit,
         }
     }
 }
@@ -299,3 +307,5 @@ impl Drop for Runner {
 
 #[cfg(test)]
 mod tests;
+#[cfg(test)]
+pub(crate) use tests::{command_card as test_command_card, np_slot as test_np_slot};

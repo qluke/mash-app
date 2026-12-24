@@ -7,6 +7,7 @@ mod craft_essence_enhancement_runner;
 mod device;
 mod device_operation;
 mod enhancement_runner;
+mod formation_draft;
 mod formation_share;
 mod friend_point_summon_runner;
 mod mcp;
@@ -252,6 +253,7 @@ pub fn run() {
             commands::projects::delete_project,
             commands::projects::delete_slot_servant,
             device::manager::get_device_connection,
+            device::manager::set_mumu_window_fallback,
             device::manager::set_device_backend,
             device::manager::check_device,
             device::manager::refresh_devices,

@@ -31,11 +31,8 @@ impl Runner {
         let Some((turn_number, turn_actions)) = progress.next_turn(scene) else {
             return Ok(true);
         };
-        let active_actions = progress.active_actions(scene);
-        let (resolved_actions, _) = self.advanced_actions_and_members_after(
-            active_actions.into_iter(),
-            turn_actions.iter().cloned(),
-        );
+        let (resolved_actions, _) =
+            self.advanced_actions_and_members_after(scene, turn_actions.iter().cloned());
 
         if !resolved_actions.is_empty() {
             self.emit("Battle", &format!("执行 Turn {turn_number} 技能"));
@@ -72,11 +69,7 @@ impl Runner {
     }
 
     pub(crate) fn handle_attack(&mut self) -> AutomationResult<()> {
-        if !battle_step!(
-            self,
-            "battle.speed_check",
-            self.ensure_battle_speed_level_two()
-        )? {
+        if !battle_step!(self, "battle.speed_check", self.poll_battle_speed())? {
             return Ok(());
         }
 
@@ -85,18 +78,14 @@ impl Runner {
         let preferences = decision.preferences;
         let current_turn = match decision.rules {
             AttackRules::Normal(turn) => turn.cloned(),
-            AttackRules::Advanced { scene, strategy } => {
+            AttackRules::Advanced { scene, attack } => {
                 let (party_ids, party_supports) = scene
-                    .filter(|_| strategy.is_some())
+                    .filter(|_| attack.is_some())
                     .map(|scene| self.advanced_current_frontline(scene))
-                    .unwrap_or_else(|| {
-                        frontline_party_ids_and_supports(&frontline_party_members(
-                            &self.build_full_party_members(),
-                        ))
-                    });
+                    .unwrap_or_else(|| self.current_or_initial_frontline());
                 let plan = super::advanced_runtime::AdvancedPlan {
                     scene: scene.cloned(),
-                    strategy: strategy.cloned(),
+                    attack,
                     preferences,
                 };
                 let Some((cards, nps)) = self.read_attack_state_for(&party_ids, read)? else {
@@ -199,48 +188,6 @@ impl Runner {
                 }
             },
         )
-    }
-
-    fn ensure_battle_speed_level_two(&mut self) -> AutomationResult<bool> {
-        let mut switch_requested = false;
-        loop {
-            if self.is_cancelled() {
-                return Ok(false);
-            }
-            let speed_two = match self
-                .sidecar()
-                .find_element_by_name(None, ATTACK_SCREEN, ATTACK_SCREEN_SPEED_2_ELEMENT)
-                .recoverable()?
-            {
-                Ok(matched) => matched.found,
-                Err(err) => {
-                    self.fail_action("Attack", "检测战斗速度", err.to_string());
-                    return Ok(false);
-                }
-            };
-            if speed_two {
-                return Ok(true);
-            }
-            let speed_one = match self
-                .sidecar()
-                .find_element_by_name(None, ATTACK_SCREEN, ATTACK_SCREEN_SPEED_1_ELEMENT)
-                .recoverable()?
-            {
-                Ok(matched) => matched.found,
-                Err(err) => {
-                    self.fail_action("Attack", "检测战斗速度", err.to_string());
-                    return Ok(false);
-                }
-            };
-            if speed_one && !switch_requested {
-                self.emit("Attack", "检测到战斗速度为一级，现在切换为二级。");
-                if !self.tap_at("Attack", ATTACK_SCREEN_SPEED_BUTTON) {
-                    return Ok(false);
-                }
-                switch_requested = true;
-            }
-            battle_step!(self, "battle.poll_wait", thread::sleep(SKILL_POLL_INTERVAL));
-        }
     }
 
     pub(super) fn read_attack_state(

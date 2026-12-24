@@ -159,6 +159,7 @@ pub(crate) fn new_project(name: String, advanced_mode: bool, grand_class: GrandC
         repeat_mission: false,
         repeat_mode: Some(ProjectRepeatMode::Single),
         repeat_count: None,
+        ap_recovery_order: Default::default(),
         ap_recovery_items: Vec::new(),
         ap_recovery_limits: Default::default(),
     }
@@ -259,6 +260,7 @@ fn update_preserving_slot_equipment(previous: &Project, project: Project) -> Pro
             slot.owned_grand_craft_essence_mlb = old.owned_grand_craft_essence_mlb;
         } else {
             slot.clear_owned_grand();
+            slot.bond_limit_target = None;
         }
     }
     next
@@ -434,6 +436,7 @@ pub(crate) fn clear_project_slot_servant(
     slot.servant_id = None;
     slot.servant_variant_key = None;
     slot.clear_owned_grand();
+    slot.bond_limit_target = None;
     slot.craft_essence_id = None;
     slot.craft_essence_ids.clear();
     slot.craft_essence_multi_select = false;

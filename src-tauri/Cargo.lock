@@ -2548,11 +2548,12 @@ dependencies = [
 
 [[package]]
 name = "mash"
-version = "0.38.1"
+version = "0.39.2"
 dependencies = [
  "base64 0.22.1",
  "flate2",
  "http-body-util",
+ "httpdate",
  "hyper",
  "hyper-util",
  "md5",

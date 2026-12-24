@@ -232,7 +232,21 @@ pub struct OrderChangeSelectionProbe {
     pub sample_lumas: Vec<f64>,
 }
 
-#[derive(Debug, Clone, serde::Serialize)]
+/// All observations come from one snapshot. Missing controls are not negative matches.
+#[derive(Debug, Clone, Default, serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct MasterSkillFrame {
+    pub stream_id: Option<String>,
+    pub frame_id: Option<u64>,
+    pub master_panel: Option<bool>,
+    pub menu: Option<bool>,
+    pub attack: Option<bool>,
+    pub target: Option<bool>,
+    pub order_change: Option<bool>,
+    pub dialog: Option<SkillUseDialogProbe>,
+}
+
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct SkillUseDialogProbe {
     pub found: bool,
@@ -780,6 +794,11 @@ pub struct BondLevelUpReadResult {
     #[serde(default)]
     pub servant_name_matched: Option<String>,
     #[serde(default)]
+    pub servant_collection_no: Option<u32>,
+    /// Every servant sharing the name on the overlay, which omits the class.
+    #[serde(default)]
+    pub servant_collection_nos: Vec<u32>,
+    #[serde(default)]
     pub reason: Option<String>,
     #[serde(default)]
     pub servant_match_score: Option<f64>,
@@ -787,6 +806,72 @@ pub struct BondLevelUpReadResult {
     pub confidence: Option<serde_json::Value>,
     #[serde(default)]
     pub diagnostics: Option<serde_json::Value>,
+}
+
+/// Cap state of one servant column on the bond result page.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum BondColumnState {
+    Max,
+    Gaining,
+}
+
+/// One servant column on the bond result page.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, serde::Deserialize)]
+#[serde(default, rename_all = "camelCase")]
+pub struct BondColumn {
+    /// `None` when neither the cap label nor the remaining points were legible.
+    pub state: Option<BondColumnState>,
+    /// The portrait carries the level-up stamp of this battle.
+    pub leveled_up: bool,
+    /// The bond gem marks a level of 10 or more under a raised cap.
+    pub above_base_cap: bool,
+}
+
+/// Servant detail or bond cap release page. Unread values stay `None`.
+#[derive(Debug, Clone, Default, serde::Deserialize)]
+#[serde(default, rename_all = "camelCase")]
+pub struct BondLimitPage {
+    pub page: String,
+    pub servant_matched: bool,
+    pub level: Option<u32>,
+    pub cap: Option<u32>,
+    pub next_cap: Option<u32>,
+    pub required: Option<u32>,
+    pub owned: Option<u32>,
+    pub qp_required: Option<u64>,
+    pub qp_owned: Option<u64>,
+    pub button: Option<Point>,
+}
+
+impl BondLimitPage {
+    pub fn is_complete_release(&self) -> bool {
+        self.level.is_some()
+            && self.cap.is_some()
+            && self.next_cap.is_some()
+            && self.required.is_some()
+            && self.owned.is_some()
+            && self.qp_required.is_some()
+            && self.qp_owned.is_some()
+            && self.button.is_some()
+    }
+
+    /// Compare everything but the OCR box, which jitters between frames.
+    pub fn same_contents(&self, other: &Self) -> bool {
+        let contents = |page: &Self| {
+            (
+                (
+                    page.page.clone(),
+                    page.servant_matched,
+                    page.level,
+                    page.cap,
+                ),
+                (page.next_cap, page.required, page.owned),
+                (page.qp_required, page.qp_owned, page.button.is_some()),
+            )
+        };
+        contents(self) == contents(other)
+    }
 }
 
 /// Diagnostic payload accompanying every ``find_supports`` response. Always
@@ -877,11 +962,15 @@ pub enum Screen {
     BattleResultExp,
     /// Bond-points summary.
     BattleResultBond,
+    /// Craft Essence detail page shown when a servant reaches bond level 10.
+    BattleResultBondCe,
     /// Final "Continue / Next" page closing out the result sequence.
     BattleResultContinue,
     /// Friend-request prompt that appears after a battle when an
     /// unfriended support was used.
     BattleResultFriendRequest,
+    /// Blocking dialog shown when the player has no free servant slots.
+    ServantInventoryFull,
     /// AP recovery dialog shown after tapping repeat when AP is insufficient.
     APRecovery,
     /// JP connection loss with a verified right-hand retry control.
@@ -906,8 +995,10 @@ pub(super) const BATTLE_DETECTION_SCREENS: &[&str] = &[
     "BattleResultMasterLevelUp",
     "BattleResultBond",
     "BattleResultBondLevelUp",
+    "BattleResultBondCe",
     "BattleResultContinue",
     "BattleResultFriendRequest",
+    "ServantInventoryFull",
     "APRecovery",
     "DownloadRetry",
     "BattleLoading",
@@ -931,8 +1022,10 @@ impl std::fmt::Display for Screen {
             Self::BattleResultLoot => write!(f, "BattleResultLoot"),
             Self::BattleResultExp => write!(f, "BattleResultExp"),
             Self::BattleResultBond => write!(f, "BattleResultBond"),
+            Self::BattleResultBondCe => write!(f, "BattleResultBondCe"),
             Self::BattleResultContinue => write!(f, "BattleResultContinue"),
             Self::BattleResultFriendRequest => write!(f, "BattleResultFriendRequest"),
+            Self::ServantInventoryFull => write!(f, "ServantInventoryFull"),
             Self::APRecovery => write!(f, "APRecovery"),
             Self::DownloadRetry => write!(f, "DownloadRetry"),
             Self::BattleLoading => write!(f, "BattleLoading"),
@@ -963,8 +1056,10 @@ impl FromStr for Screen {
                 Self::BattleResultExp
             }
             "BattleResultBond" | "BattleResultBondLevelUp" => Self::BattleResultBond,
+            "BattleResultBondCe" => Self::BattleResultBondCe,
             "BattleResultContinue" => Self::BattleResultContinue,
             "BattleResultFriendRequest" => Self::BattleResultFriendRequest,
+            "ServantInventoryFull" => Self::ServantInventoryFull,
             "APRecovery" => Self::APRecovery,
             "DownloadRetry" => Self::DownloadRetry,
             "BattleLoading" => Self::BattleLoading,

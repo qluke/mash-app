@@ -27,6 +27,7 @@ const selfCheckStatus: SelfCheckStatus = {
 };
 
 const importedProject: Project = {
+  apRecoveryOrder: ["gold", "silver", "bronze", "copper", "rainbow"],
   id: "imported-1",
   name: "导入配置",
   advancedMode: false,
@@ -461,11 +462,19 @@ describe("SettingsPage", () => {
       },
     }));
     expect(assets.getByRole("progressbar", { name: "素材包下载进度" })).toHaveAttribute("value", "50");
-    expect(assets.getByText("正在下载 素材包：10.0 MB / 20.0 MB")).toBeVisible();
+    expect(assets.getByText("正在下载 · 素材包")).toBeVisible();
+    expect(assets.getByText("10.0 MB / 20.0 MB")).toBeVisible();
+    expect(assets.getByText("50%")).toBeVisible();
     await user.click(assets.getByRole("button", { name: "取消下载" }));
 
     expect(invoke).toHaveBeenCalledWith("cancel_asset_operation");
     expect(await assets.findByText("在线更新已取消。")).toBeVisible();
+    act(() => reportProgress({
+      event: "asset-download-progress", id: 2,
+      payload: { kind: "base", phase: "installed", downloadedBytes: 0,
+        totalBytes: null, bytesPerSecond: null, etaSeconds: null },
+    }));
+    expect(assets.getByText("在线更新已取消。")).toBeVisible();
     expect(assets.queryByRole("progressbar")).not.toBeInTheDocument();
     expect(assets.getByRole("button", { name: "在线更新" })).toBeEnabled();
   });
@@ -681,8 +690,9 @@ describe("SettingsPage", () => {
     expect(within(advanced).getAllByRole("spinbutton").map((control) => control.getAttribute("aria-label")))
       .toEqual(["回复道具等待时长", "识别超时次数"]);
     expect(within(advanced).getByRole("combobox", { name: "宝具识别" })).toBeInTheDocument();
+    await within(advanced).findByRole("switch", { name: "MuMu 无稳定画面时使用窗口截图" });
     expect(within(advanced).getAllByRole("switch").map((control) => control.getAttribute("aria-label")))
-      .toEqual(["画面识别超时", "技能使用确认", "使用全列表 OCR"]);
+      .toEqual(["画面识别超时", "技能使用确认", "使用全列表 OCR", "MuMu 无稳定画面时使用窗口截图"]);
     expect(screen.queryByRole("region", { name: "外观" })).not.toBeInTheDocument();
 
     await user.click(screen.getByRole("button", { name: "基础设置" }));
@@ -1027,6 +1037,7 @@ describe("SettingsPage", () => {
 
     const toggle = await screen.findByRole("switch", { name: "技能使用确认" });
     expect(toggle).not.toBeChecked();
+    expect(screen.getByText(/关闭后，御主技能漏点时仍可重试一次/)).toBeVisible();
 
     await user.click(toggle);
 
@@ -1036,6 +1047,7 @@ describe("SettingsPage", () => {
       });
     });
     expect(screen.getByRole("switch", { name: "技能使用确认" })).toBeChecked();
+    expect(screen.getByText(/检查无目标技能是否开始施放.*从者技能未响应时可重试一次/)).toBeVisible();
   });
 
   it("saves the global Extra class filter toggle", async () => {

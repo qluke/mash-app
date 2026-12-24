@@ -152,6 +152,7 @@ let battleStartPanel: "operationLog" | "runStatus" | "none" = "operationLog";
 let projects: Project[] = [
   {
     id: "dev-project-1",
+    apRecoveryOrder: ["gold", "silver", "bronze", "copper", "rainbow"],
     name: "模拟队伍",
     advancedMode: false,
     supportServantId: 4,
@@ -227,6 +228,7 @@ function createProject(name: string, advancedMode = false, grandClass = "saber")
     repeatMode: "single",
     repeatCount: null,
     apRecoveryItems: [],
+    apRecoveryOrder: ["gold", "silver", "bronze", "copper", "rainbow"],
     slots: createInitialProjectSlots(),
   };
 }
@@ -676,8 +678,16 @@ async function invokeLegacyDevMock<T>(cmd: string, args: InvokeArgs = {}): Promi
     case "import_configurations":
       return { importedProjects: [] } as T;
     case "get_device_connection": return deviceConnection as T;
+    case "set_mumu_window_fallback":
+      deviceConnection = {
+        ...deviceConnection, mumuWindowFallback: args.value === true, revision: deviceConnection.revision + 1,
+      };
+      return deviceConnection as T;
     case "set_device_backend":
-      deviceConnection = { ...(args.backend === "adb" ? generalConnection : nativeConnection), revision: deviceConnection.revision + 1 };
+      deviceConnection = {
+        ...(args.backend === "adb" ? generalConnection : nativeConnection),
+        mumuWindowFallback: deviceConnection.mumuWindowFallback, revision: deviceConnection.revision + 1,
+      };
       return deviceConnection as T;
     case "check_device":
       if (deviceConnection.backend === "mumu") return { connected: true, deviceName: "MuMu #0" } as T;

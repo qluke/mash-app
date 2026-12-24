@@ -32,7 +32,7 @@ function shouldUseDevMock(): boolean {
 export function invoke<T = unknown>(cmd: string, args?: InvokeArgs): Promise<T> {
   if (shouldUseDevMock()) {
     return invokeDevMock<T>(cmd, args).then(result => {
-      if (cmd === "set_device_backend") {
+      if (cmd === "set_device_backend" || cmd === "set_mumu_window_fallback") {
         window.dispatchEvent(new CustomEvent("device-connection-changed", { detail: result }));
       }
       return result;
@@ -57,6 +57,11 @@ export function openExternalUrl(url: string): Promise<void> {
     return Promise.resolve();
   }
   return tauriOpenUrl(url);
+}
+
+export async function copyTextToClipboard(text: string): Promise<void> {
+  if (shouldUseDevMock()) return navigator.clipboard.writeText(text);
+  return tauriInvoke<void>("plugin:clipboard-manager|write_text", { text });
 }
 
 export function listen<T>(

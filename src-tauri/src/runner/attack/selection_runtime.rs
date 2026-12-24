@@ -2,6 +2,21 @@
 
 use super::*;
 
+impl AttackRetryPlan {
+    // A hand of three command cards can be retried even when this turn
+    // deliberately skipped the pre-attack gauge capture.
+    pub(super) fn retry_nps(
+        &self,
+        read: impl FnOnce() -> AutomationResult<Option<Vec<NoblePhantasmMatch>>>,
+    ) -> AutomationResult<Option<Vec<NoblePhantasmMatch>>> {
+        if self.picks.iter().any(|pick| matches!(pick, Pick::Np { .. })) {
+            read()
+        } else {
+            Ok(Some(Vec::new()))
+        }
+    }
+}
+
 impl Runner {
     /// Read the bottom NP gauges while the Battle screen is still visible.
     /// A one-second median-sample window avoids treating a transient dialogue
@@ -58,13 +73,17 @@ impl Runner {
             } else {
                 aggregate_np_gauge_samples(&samples)
             };
-            self.emit_np_recognition_diagnostics(screen, &nps);
             let read_complete = if use_digit_readiness {
                 np_gauge_digit_read_complete(&nps)
             } else {
                 np_gauge_read_complete(&nps)
             };
             if read_complete {
+                if use_digit_readiness {
+                    self.emit(screen, &diagnostics::format_np_gauge_log(&nps, &samples));
+                } else {
+                    self.emit_np_recognition_diagnostics(screen, &nps);
+                }
                 return Ok(Some(nps));
             }
             if self.is_cancelled() {
@@ -302,23 +321,20 @@ impl Runner {
             selected_count += 1;
         }
 
+        #[cfg(dev)]
+        drop(submission);
+        let transition = self
+            .transition_battle_flow(BattleFlowEvent::AttackCardsSubmitted { at: Instant::now() });
+        if transition.accepted {
+            self.ensure_observed_party().submit_picks(&submitted_picks);
+            #[cfg(dev)]
+            self.battle_trace.record_submission(&submitted_picks);
+        }
         self.last_attack_plan = Some(AttackRetryPlan {
             picks: submitted_picks,
             cards: cards.to_vec(),
             party_ids: *party_ids,
         });
-        #[cfg(dev)]
-        drop(submission);
-        let transition = self
-            .transition_battle_flow(BattleFlowEvent::AttackCardsSubmitted { at: Instant::now() });
-        #[cfg(dev)]
-        if transition.accepted {
-            if let Some(plan) = &self.last_attack_plan {
-                self.battle_trace.record_submission(&plan.picks);
-            }
-        }
-        #[cfg(not(dev))]
-        let _ = transition;
 
         // Reset for next cycle
         self.battle.scene_config_used = false;
@@ -412,7 +428,7 @@ impl Runner {
             thread::sleep(ATTACK_RETRY_SCREEN_SETTLE)
         );
 
-        let Some(nps) = self.read_noble_phantasms_for_retry()? else {
+        let Some(nps) = plan.retry_nps(|| self.read_noble_phantasms_for_retry())? else {
             return Ok(());
         };
         let retry_picks = battle_step!(
@@ -433,7 +449,7 @@ impl Runner {
             );
             return Ok(());
         }
-        self.emit("Attack", "指令卡画面已稳定，已重新识别宝具状态并重试选卡");
+        self.emit("Attack", "指令卡画面已稳定，按当前可用状态重试选卡");
         self.tap_picks("Attack", &retry_picks, &plan.cards, &plan.party_ids)?;
         if !self.battle.awaiting_attack_resolution() {
             return Ok(());

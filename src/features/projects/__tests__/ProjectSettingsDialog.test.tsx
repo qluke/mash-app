@@ -17,6 +17,7 @@ const saveThreshold = vi.fn(async (projectId: string, key: ThresholdKey, value: 
 
 function makeProject(overrides?: Partial<Project>): Project {
   const project: Project = {
+    apRecoveryOrder: ["gold", "silver", "bronze", "copper", "rainbow"],
     id: "project-1",
     name: "项目甲",
     advancedMode: false,
@@ -213,6 +214,7 @@ describe("ProjectSettingsDialog", () => {
       name: "队伍技能使用确认",
     });
     expect(trigger).toHaveTextContent("继承全局（关闭）");
+    expect(screen.getByText(/关闭后，御主技能漏点时仍可重试一次/)).toBeVisible();
 
     await user.click(trigger);
     await user.click(await screen.findByRole("option", { name: "开启" }));

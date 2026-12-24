@@ -400,7 +400,15 @@
         "main": {
           "elements": {
             "mission_start": {
-              "template": "screen_team_confirm/button_mission_start",
+              "templateOptions": [
+                {
+                  "template": "screen_team_confirm/button_mission_start"
+                },
+                {
+                  "template": "screen_team_confirm/button_battle_start",
+                  "templateReferenceWidth": 1920
+                }
+              ],
               "region": {
                 "x": 0.818,
                 "y": 0.851,
@@ -805,6 +813,41 @@
         }
       }
     },
+    "BattleResultBondCe": {
+      "detect": {
+        "requiredTemplates": [
+          {
+            "template": "battle-result/button_bond_ce_close",
+            "region": {
+              "x": 0,
+              "y": 0,
+              "w": 0.075,
+              "h": 0.115
+            },
+            "threshold": 0.85,
+            "templateReferenceWidth": 1920
+          },
+          {
+            "template": "battle-result/text_battle_result_bond_ce",
+            "region": {
+              "x": 0.895,
+              "y": 0.078,
+              "w": 0.095,
+              "h": 0.055
+            },
+            "threshold": 0.7,
+            "templateReferenceWidth": 1920,
+            "masked": true
+          }
+        ],
+        "priority": 10
+      },
+      "variants": {
+        "main": {
+          "elements": {}
+        }
+      }
+    },
     "BattleResultContinue": {
       "detect": {
         "template": "battle-result/text_battle_result_continue",
@@ -822,9 +865,31 @@
         }
       }
     },
+    "ServantInventoryFull": {
+      "detect": {
+        "template": "battle-result/text_servant_inventory_full",
+        "templateReferenceWidth": 1920,
+        "region": { "x": 0.375, "y": 0.18, "w": 0.25, "h": 0.11 },
+        "threshold": 0.85,
+        "priority": 20
+      },
+      "variants": {
+        "main": {
+          "elements": {}
+        }
+      }
+    },
     "APRecovery": {
       "detect": {
-        "template": "battle-result/dialog_ap_recovery",
+        "priority": 20,
+        "templateOptions": [
+          { "template": "battle-result/dialog_ap_recovery" },
+          {
+            "template": "battle-result/dialog_ap_recovery_quantity",
+            "templateReferenceWidth": 1920,
+            "region": { "x": 0.38, "y": 0.06, "w": 0.24, "h": 0.075 }
+          }
+        ],
         "region": {
           "x": 0.423,
           "y": 0.031,

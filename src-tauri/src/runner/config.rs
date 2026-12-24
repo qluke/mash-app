@@ -16,6 +16,9 @@ pub struct ServantSlotConfig {
     pub member_id: Option<String>,
     pub slot_index: u32,
     pub servant_id: u32,
+    /// Bond cap to raise this servant to with lanterns, if any.
+    #[serde(default)]
+    pub bond_limit_target: Option<u32>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
@@ -89,18 +92,37 @@ pub enum ApRecoveryItem {
     Copper,
 }
 
-impl ApRecoveryItem {
-    pub(crate) fn ordered(configured: &[Self]) -> impl Iterator<Item = Self> + '_ {
-        [
-            Self::Gold,
-            Self::Silver,
-            Self::Bronze,
-            Self::Copper,
-            Self::Rainbow,
-        ]
-        .into_iter()
-        .filter(|item| configured.contains(item))
+/// A complete permutation, including items currently unchecked in the editor.
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(from = "Vec<ApRecoveryItem>")]
+pub struct ApRecoveryOrder(Vec<ApRecoveryItem>);
+
+impl Default for ApRecoveryOrder {
+    fn default() -> Self {
+        Self(ApRecoveryItem::ALL.to_vec())
     }
+}
+
+impl From<Vec<ApRecoveryItem>> for ApRecoveryOrder {
+    fn from(items: Vec<ApRecoveryItem>) -> Self {
+        let mut order = Vec::with_capacity(ApRecoveryItem::ALL.len());
+        for item in items.into_iter().chain(ApRecoveryItem::ALL) {
+            if !order.contains(&item) {
+                order.push(item);
+            }
+        }
+        Self(order)
+    }
+}
+
+impl ApRecoveryItem {
+    const ALL: [Self; 5] = [
+        Self::Gold,
+        Self::Silver,
+        Self::Bronze,
+        Self::Copper,
+        Self::Rainbow,
+    ];
 }
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
@@ -347,14 +369,11 @@ pub struct RunConfig {
     pub servant_selections: Vec<ServantSlotConfig>,
     /// Max scrolls before refreshing the support list.
     pub max_support_scrolls: u32,
-    /// Drives the BattleResultContinue branch: when `true`, the runner
-    /// taps "Next" on the continue page so FGO re-queues the same quest;
-    /// when `false`, it taps "Close" and the run finishes.
+    /// Repeat indefinitely when true and no round limit is configured.
     #[serde(default)]
     pub repeat_mission: bool,
-    /// Optional run cap measured in completed quest rounds. When set, it
-    /// takes precedence over `repeat_mission`: the runner keeps repeating
-    /// until this many final continue pages have been reached, then stops.
+    /// Stop after this many completed quest rounds. Takes precedence over
+    /// `repeat_mission` regardless of how each round's settlement ends.
     #[serde(default)]
     pub max_mission_runs: Option<u32>,
     /// Apple/AP recovery items allowed when the repeat tap opens the
@@ -431,13 +450,20 @@ impl RunConfig {
                         member_id: Some(slot.id.clone()),
                         slot_index: index as u32,
                         servant_id: slot.servant_id?,
+                        bond_limit_target: slot.bond_limit_target,
                     })
                 })
                 .collect(),
             max_support_scrolls: 3,
             repeat_mission,
             max_mission_runs,
-            ap_recovery_items: ApRecoveryItem::ordered(&project.ap_recovery_items).collect(),
+            ap_recovery_items: project
+                .ap_recovery_order
+                .0
+                .iter()
+                .copied()
+                .filter(|item| project.ap_recovery_items.contains(item))
+                .collect(),
             ap_recovery_limits: project.ap_recovery_limits.normalized(),
             stop_on_five_star_ce_drop,
             five_star_ce_drop_target_count: if stop_on_five_star_ce_drop {
@@ -739,12 +765,15 @@ pub enum AttackLogPickKind {
     Card,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) enum BattleStopReason {
     AfterRound,
     ApUnavailable,
+    ServantInventoryFull,
     BondLevel,
     CraftEssenceDrop,
+    /// A selected servant is at its bond cap but cannot be released.
+    BondLimit(String),
 }
 
 /// State and controls shared with a single battle worker.

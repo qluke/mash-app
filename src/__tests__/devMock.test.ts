@@ -74,6 +74,22 @@ describe("invokeDevMock project catalog", () => {
     await invokeDevMock("delete_project", { id: projectId });
   });
 
+  it("keeps the lantern choice on its member and drops it with the servant", async () => {
+    const { id: projectId, slots } = await invokeDevMock<Project>("create_project", { name: "梦火" });
+    const slotId = slots[0].id;
+    const change = (change: unknown) => invokeDevMock<Project>("mutate_formation", { projectId, change });
+    try {
+      await change({ type: "setServant", slotId, servantId: 2, servantVariantKey: "2:1" });
+      const saved = await change({ type: "setBondLimitTarget", slotId, servantId: 2, target: 14 });
+      expect(saved.slots[0].bondLimitTarget).toBe(14);
+      await expect(change({ type: "setBondLimitTarget", slotId, servantId: 3, target: 14 })).rejects.toThrow();
+      const replaced = await change({ type: "setServant", slotId, servantId: 3, servantVariantKey: "3:1" });
+      expect(replaced.slots[0].bondLimitTarget).toBeNull();
+    } finally {
+      await invokeDevMock("delete_project", { id: projectId });
+    }
+  });
+
   it("moves same-name owned and borrowed members with their commands and clears only the deleted member", async () => {
     const { id: projectId, slots } = await invokeDevMock<Project>("create_project", { name: "同名助战" });
     const owned = slots[0].id;
@@ -140,6 +156,22 @@ describe("invokeDevMock project catalog", () => {
       });
     } finally {
       await invokeDevMock("delete_project", { id: projectId });
+    }
+  });
+
+  it("keeps all recovery positions across selection changes and duplication", async () => {
+    const { id } = await invokeDevMock<Project>("create_project", { name: "道具排序" });
+    const apRecoveryOrder = ["bronze", "gold", "copper", "rainbow", "silver"];
+    await invokeDevMock("patch_project", { projectId: id, patch: { apRecoveryOrder } });
+    await invokeDevMock("patch_project", { projectId: id, patch: { apRecoveryItems: ["gold"] } });
+    const copy = await invokeDevMock<Project>("duplicate_project", { sourceId: id, name: "副本" });
+    try {
+      expect(copy).toMatchObject({ apRecoveryOrder, apRecoveryItems: ["gold"] });
+      const saved = await invokeDevMock<Project[]>("list_projects");
+      expect(saved.find(item => item.id === id)?.apRecoveryOrder).toEqual(apRecoveryOrder);
+    } finally {
+      await invokeDevMock("delete_project", { id: copy.id });
+      await invokeDevMock("delete_project", { id });
     }
   });
 

@@ -30,6 +30,8 @@ export interface ProjectSlot {
   ownedGrandBondCraftEssenceId?: number | null;
   ownedGrandCraftEssenceId?: number | null;
   ownedGrandCraftEssenceMlb?: boolean | null;
+  /** Bond cap to reach with Chaldea Lanterns (11–15); unset never spends one. */
+  bondLimitTarget?: number | null;
 }
 
 /** mutate_formation rejects this selection before attempting any write. */
@@ -39,7 +41,8 @@ export type FormationChange =
   | { type: "reorder"; slotIds: string[] }
   | { type: "setServant"; slotId: string; servantId: number; servantVariantKey: string | null }
   | { type: "setCraftEssences"; slotId: string; craftEssenceIds: number[] }
-  | { type: "setMlbRequired"; slotId: string; required: boolean };
+  | { type: "setMlbRequired"; slotId: string; required: boolean }
+  | { type: "setBondLimitTarget"; slotId: string; servantId: number; target: number | null };
 
 export type OwnedGrandSlotChange =
   | { type: "mode"; enabled: boolean }
@@ -196,6 +199,7 @@ export interface Project {
   repeatMission?: boolean;
   repeatMode?: BattleRepeatMode | null;
   repeatCount?: number | null;
+  apRecoveryOrder: BattleApRecoveryItem[];
   apRecoveryItems?: BattleApRecoveryItem[];
   /** Per-item cap for one automation run. `null`/missing means unlimited. */
   apRecoveryLimits?: Partial<Record<BattleApRecoveryItem, number | null>>;
@@ -203,6 +207,7 @@ export interface Project {
 
 /** Only explicitly edited run fields. A null limit restores unlimited use. */
 export interface RunSettingsPatch {
+  apRecoveryOrder?: BattleApRecoveryItem[];
   repeatMode?: BattleRepeatMode;
   repeatCount?: number | null;
   apRecoveryItems?: BattleApRecoveryItem[];
