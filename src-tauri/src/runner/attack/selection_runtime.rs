@@ -9,7 +9,11 @@ impl AttackRetryPlan {
         &self,
         read: impl FnOnce() -> AutomationResult<Option<Vec<NoblePhantasmMatch>>>,
     ) -> AutomationResult<Option<Vec<NoblePhantasmMatch>>> {
-        if self.picks.iter().any(|pick| matches!(pick, Pick::Np { .. })) {
+        if self
+            .picks
+            .iter()
+            .any(|pick| matches!(pick, Pick::Np { .. }))
+        {
             read()
         } else {
             Ok(Some(Vec::new()))
@@ -138,35 +142,56 @@ impl Runner {
         .play(self, attack_priority_override)
     }
 
-    fn command_code_log(&self, id: u32, outcome: CommandCodeOutcome, suit: Option<String>) -> CommandCodeLog {
+    fn command_code_log(
+        &self,
+        id: u32,
+        outcome: CommandCodeOutcome,
+        suit: Option<String>,
+    ) -> CommandCodeLog {
         use crate::commands::catalog::{
             command_code_icon_path, load_command_codes, CommandCodeCatalog,
         };
 
         let root = crate::paths::app_assets_dir(&self.app_handle).ok();
         let name = root.as_ref().and_then(|assets| {
-            let catalog = self.command_code_catalog.get_or_init(|| load_command_codes(assets, self.server));
+            let catalog = self
+                .command_code_catalog
+                .get_or_init(|| load_command_codes(assets, self.server));
             match catalog {
-                CommandCodeCatalog::Ready { entries } => entries.iter()
+                CommandCodeCatalog::Ready { entries } => entries
+                    .iter()
                     .find(|entry| entry.id == id)
                     .map(|entry| entry.name.clone()),
                 _ => None,
             }
         });
         let icon_path = root.map(|assets| command_code_icon_path(&assets, self.server, id));
-        CommandCodeLog { id, name, outcome, icon_path, suit }
+        CommandCodeLog {
+            id,
+            name,
+            outcome,
+            icon_path,
+            suit,
+        }
     }
 
     pub(crate) fn emit_skipped_code(&self, skip: SkippedCode) {
         let message = format!("{}：纹章 #{} 未命中，严格模式跳过", skip.source, skip.id);
-        self.emit_attack(&message, AttackLogMeta {
-            command_code: Some(self.command_code_log(skip.id, CommandCodeOutcome::StrictSkip, skip.suit)),
-            front_servant_ids: [None; 3],
-            candidate_servant_ids: None,
-            command_cards: None,
-            ready_np_slots: None,
-            selected_pick: None,
-        });
+        self.emit_attack(
+            &message,
+            AttackLogMeta {
+                command_code: Some(self.command_code_log(
+                    skip.id,
+                    CommandCodeOutcome::StrictSkip,
+                    skip.suit,
+                )),
+                front_servant_ids: [None; 3],
+                candidate_servant_ids: None,
+                command_cards: None,
+                ready_np_slots: None,
+                selected_pick: None,
+            },
+        );
     }
 
     pub(crate) fn tap_picks(
@@ -208,8 +233,11 @@ impl Runner {
             let is_np = matches!(&pick, Pick::Np { .. });
             let submitted_pick = pick.clone();
             let command_code = match &pick {
-                Pick::Card { code_match: Some((id, outcome)), suit, .. } =>
-                    Some(self.command_code_log(*id, *outcome, suit.clone())),
+                Pick::Card {
+                    code_match: Some((id, outcome)),
+                    suit,
+                    ..
+                } => Some(self.command_code_log(*id, *outcome, suit.clone())),
                 _ => None,
             };
             let (mut msg, point, selected_pick) = match pick {
@@ -218,7 +246,8 @@ impl Runner {
                     point,
                     servant_id,
                     suit,
-                    from_priority, ..
+                    from_priority,
+                    ..
                 } => {
                     let label = match from_priority.as_deref() {
                         Some(p) => format!("选择 {p} → C{}", slot + 1),
@@ -267,7 +296,11 @@ impl Runner {
                 ),
             };
             if let Some(code) = &command_code {
-                let reason = if code.outcome == CommandCodeOutcome::Matched { "命中纹章" } else { "纹章未命中，按颜色补选" };
+                let reason = if code.outcome == CommandCodeOutcome::Matched {
+                    "命中纹章"
+                } else {
+                    "纹章未命中，按颜色补选"
+                };
                 msg.push_str(&format!("（{reason} #{}）", code.id));
             }
             if screen == "Attack" {
@@ -327,6 +360,7 @@ impl Runner {
             .transition_battle_flow(BattleFlowEvent::AttackCardsSubmitted { at: Instant::now() });
         if transition.accepted {
             self.ensure_observed_party().submit_picks(&submitted_picks);
+            self.set_phase(resume::Phase::Submitted);
             #[cfg(dev)]
             self.battle_trace.record_submission(&submitted_picks);
         }

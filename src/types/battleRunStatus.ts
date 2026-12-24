@@ -109,3 +109,14 @@ export function displayedDailyBattleDurationMs(
   }
   return statistics.durationMs + nowMs - statistics.calculatedAtMs;
 }
+
+export interface BattleResumeInfo {
+  id: string;
+  progress: BattleRunProgressEvent;
+  cursor: {
+    scene: number;
+    turn: number;
+    next: number;
+    phase: "ready" | "waiting" | "checkSkill" | "targetSent" | "accepted" | "cards" | "submitted" | "manual";
+  } | null;
+}

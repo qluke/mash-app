@@ -9,6 +9,7 @@ struct Replay {
     ms: u64,
     taps: Vec<Point>,
     failure: Option<String>,
+    servant: bool,
 }
 
 impl Replay {
@@ -20,6 +21,7 @@ impl Replay {
             ms: 0,
             taps: vec![],
             failure: None,
+            servant: false,
         }
     }
     fn tried(&self) -> bool {
@@ -55,7 +57,14 @@ impl PanelIo for Replay {
             "no_frames" => return Err("MuMu capture timed out, reconnect".into()),
             _ => true,
         };
-        let mut f = hud(self.ms, open);
+        let mut f = hud(self.ms, open && !self.servant);
+        if self.case == "frozen_servant" {
+            f.frame_id = Some(1);
+        }
+        if self.case == "resume_target" {
+            f.target = Some(true);
+            f.menu = Some(false);
+        }
         if self.tried() {
             match self.case {
                 "late_target" if self.ms >= 2700 => f.target = Some(true),
@@ -91,6 +100,17 @@ impl PanelIo for Replay {
 }
 
 impl SkillIo for Replay {
+    fn saved_phase(&self) -> resume::Phase {
+        match self.case {
+            "resume_target" => resume::Phase::Waiting,
+            "sent" => resume::Phase::TargetSent,
+            _ => resume::Phase::Ready,
+        }
+    }
+    fn await_committed(&mut self) -> AutomationResult<bool> {
+        self.events.push("check");
+        Ok(true)
+    }
     fn press(&mut self, skill: &OrdinarySkill<'_>, retry: bool) -> bool {
         if retry {
             self.events.push("retry");
@@ -117,7 +137,7 @@ impl SkillIo for Replay {
             "used" => Some(SkillPostTapOutcome::AlreadyUsed),
             "uncertain_recheck" if first => Some(SkillPostTapOutcome::ConfirmationUncertain),
             "uncertain_dialog" => Some(SkillPostTapOutcome::ConfirmationUncertain),
-            "unconfirmed" | "cancel_confirm" | "stopped" | "lost_both" => None,
+            "frozen_servant" | "unconfirmed" | "cancel_confirm" | "stopped" | "lost_both" => None,
             "closed" | "open" | "late_target" | "late_swap" | "late_dialog" | "late_activation"
             | "stop_retry"
                 if first =>
@@ -301,6 +321,7 @@ fn replay(actor: SkillActor<'_>, case: &'static str, verify: bool, ok: bool, exp
         label: None,
     };
     let mut io = Replay::new(case);
+    io.servant = matches!(actor, SkillActor::Servant);
     let skill = OrdinarySkill {
         actor,
         button: EQUIPMENT_SKILLS[1],
@@ -317,6 +338,9 @@ fn replay(actor: SkillActor<'_>, case: &'static str, verify: bool, ok: bool, exp
                 | "closed"
                 | "open"
                 | "late_target"
+                | "frozen_servant"
+                | "resume_target"
+                | "sent"
         )
         .then_some(SKILL_TARGETS[1]),
         selection: (case == "option").then_some(&selection),
@@ -538,5 +562,22 @@ fn servant_option_precedes_target_and_skip_waits_for_closure() {
             true,
             "skill confirm option visible target hidden skip attack",
         );
+    }
+}
+
+#[test]
+fn jp_delayed_picker_and_resume_never_double_tap() {
+    assert_eq!(SKILL_ACTIVATION_START_TIMEOUT, Duration::from_secs(8));
+    for (case, ok, steps) in [
+        (
+            "late_target",
+            true,
+            "skill confirm visible target hidden skip attack",
+        ),
+        ("resume_target", true, "visible target hidden skip attack"),
+        ("sent", true, "check"),
+        ("frozen_servant", false, "skill confirm fail"),
+    ] {
+        replay(SkillActor::Servant, case, true, ok, steps);
     }
 }

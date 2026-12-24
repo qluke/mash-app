@@ -32,7 +32,7 @@ import {
   grandClassDefinition,
   validateGrandServants as grandServantsAreValid,
 } from "../advanced/grandClassModel";
-import { isBattleRunActive, type BattleRunStatus } from "../../types/battleRunStatus";
+import { isBattleRunActive, type BattleRunStatus, type BattleResumeInfo } from "../../types/battleRunStatus";
 import { ApRecoveryPanel } from "./ApRecoveryPanel";
 import type { RunSettingsSaveError } from "./usePendingRunSettings";
 
@@ -105,7 +105,12 @@ export function BattlePage({
   battleRunStatus = null,
 }: BattlePageProps) {
   const running = isBattleRunActive(battleRunStatus);
-  const [pendingStart, setPendingStart] = useState<BattleStartRequest | null>(null);
+  const [pendingStart, setPendingStart] = useState<{
+    request: BattleStartRequest;
+    resume: BattleResumeInfo | null;
+    warning?: string;
+  } | null>(null);
+  const [checkingResume, setCheckingResume] = useState(false);
   const [stopAfterCurrentRun, setStopAfterCurrentRun] = useState<number | null>(null);
   const activeRunStartedAt = battleRunStatus?.startedAtMs;
   const stopAfterCurrentRequested = running && stopAfterCurrentRun === activeRunStartedAt;
@@ -131,16 +136,17 @@ export function BattlePage({
     return true;
   };
 
-  const startAutomation = (request: BattleStartRequest) => {
+  const startAutomation = (request: BattleStartRequest, resumeId?: string) => {
     const { repeatMode, repeatCount } = request.overrides;
     onAutomationStart?.(repeatMode === "count" ? repeatCount : null);
-    invoke("start_automation", request).catch((err) => {
+    invoke("start_automation", resumeId ? { ...request, resumeId } : request).catch((err) => {
+      if (resumeId) setStartError(String(err));
       onLogEntry?.(`启动失败: ${String(err)}`);
       onAutomationStartFailed?.();
     });
   };
 
-  const handleStart = () => {
+  const handleStart = async () => {
     if (!selectedProject || !validateGrandServants()) return;
     // A project refresh or save response while the dialog is open must not
     // change the run the user is confirming.
@@ -148,8 +154,19 @@ export function BattlePage({
       projectId: selectedProject.id,
       overrides: { repeatMode, repeatCount, apRecoveryOrder: selectedProject.apRecoveryOrder, apRecoveryItems, apRecoveryLimits },
     };
-    if (apRecoveryItems.includes("rainbow")) setPendingStart(request);
-    else startAutomation(request);
+    setCheckingResume(true);
+    try {
+      const saved = selectedProject.advancedMode ? null : await invoke<BattleResumeInfo | null>(
+        "get_battle_resume", { projectId: request.projectId },
+      );
+      const resume = saved?.id && saved.progress ? saved : null;
+      if (resume || apRecoveryItems.includes("rainbow")) setPendingStart({ request, resume });
+      else startAutomation(request);
+    } catch (error) {
+      setPendingStart({ request, resume: null, warning: String(error) });
+    } finally {
+      setCheckingResume(false);
+    }
   };
 
   const handleStop = useCallback(() => {
@@ -331,7 +348,7 @@ export function BattlePage({
               <span className="battle-task-action-divider" aria-hidden="true" />
             </>
           )}
-          <TaskActionButton running={running} disabled={!running && !selectedProject} onClick={running ? handleStop : handleStart} />
+          <TaskActionButton running={running} disabled={!running && (!selectedProject || checkingResume)} onClick={running ? handleStop : handleStart} />
         </Flex>
       </Flex>
 
@@ -339,9 +356,23 @@ export function BattlePage({
         if (!open) setPendingStart(null);
       }}>
         <AlertDialog.Content maxWidth="420px">
-          <AlertDialog.Title>确认开始任务</AlertDialog.Title>
+          <AlertDialog.Title>{pendingStart?.resume ? "继续上次任务" : "确认开始任务"}</AlertDialog.Title>
           <AlertDialog.Description size="2">
-            当前已勾选圣晶石。开始后若行动力不足，自动化可能会消耗圣晶石补充行动力。确认继续开始吗？
+            {pendingStart?.warning && <Text as="span" color="red">无法读取断点，{pendingStart.warning}。可取消后重试或开始新任务。</Text>}
+            {pendingStart?.resume && (
+              <Text as="span" style={{ display: "block" }}>
+                已完成 {pendingStart.resume.progress.completedRuns}
+                {pendingStart.resume.progress.maxRuns != null && ` / ${pendingStart.resume.progress.maxRuns}`} 轮。
+                {pendingStart.resume.cursor && `上次停在第 ${pendingStart.resume.cursor.scene + 1} 面第 ${pendingStart.resume.cursor.turn + 1} 回合。`}
+                {pendingStart.resume.cursor?.phase === "checkSkill" &&
+                  `第 ${pendingStart.resume.cursor.next + 1} 条指令是无目标技能，无法确认是否生效。请核对冷却，必要时手动施放该技能。确认后将从下一条继续。`}
+                {pendingStart.resume.cursor?.phase === "manual"
+                  ? "上次中断于令咒、换人或多选操作，请先手动核对。"
+                  : "请确认仍在同一关卡。续跑会保留局数和补体用量，重新开始会清零本次计数。"}
+              </Text>
+            )}
+            {pendingStart?.request.overrides.apRecoveryItems.includes("rainbow") &&
+              "当前已勾选圣晶石。开始后若行动力不足，自动化可能会消耗圣晶石补充行动力。确认继续开始吗？"}
           </AlertDialog.Description>
           {saveErrorNotice}
           <AlertDialog.Actions mt="4">
@@ -354,11 +385,18 @@ export function BattlePage({
               <Button
                 type="button"
                 color="red"
-                onClick={() => { if (pendingStart) startAutomation(pendingStart); }}
+                onClick={() => { if (pendingStart) startAutomation(pendingStart.request); }}
               >
-                确认开始
+                {pendingStart?.resume ? "重新开始" : "确认开始"}
               </Button>
             </AlertDialog.Action>
+            {pendingStart?.resume && pendingStart.resume.cursor?.phase !== "manual" && (
+              <AlertDialog.Action>
+                <Button type="button" onClick={() => startAutomation(pendingStart.request, pendingStart.resume?.id)}>
+                  {pendingStart.resume.cursor?.phase === "checkSkill" ? "已施放，继续" : "从断点继续"}
+                </Button>
+              </AlertDialog.Action>
+            )}
           </AlertDialog.Actions>
         </AlertDialog.Content>
       </AlertDialog.Root>

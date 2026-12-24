@@ -56,6 +56,7 @@ impl Runner {
     pub fn run(mut self) {
         let mut support_trace = SupportSearchTrace::default();
         let result = self.run_loop(&mut support_trace);
+        self.close_journal();
         if support_trace.is_active() {
             let failed = result.is_err()
                 || matches!(*self.run.state.lock().unwrap(), RunnerState::Error { .. });
@@ -106,6 +107,7 @@ impl Runner {
             return Ok(());
         }
 
+        self.save_resume();
         let mut unknown_count: u32 = 0;
         let mut last_detected_screen = Screen::Unknown;
         let mut recovery = reconnect::LoadRecovery::default();
@@ -171,6 +173,7 @@ impl Runner {
                 self.release_support_ocr()?;
             }
 
+            self.restore_screen(screen)?;
             self.resolve_pending_ap_recovery(screen);
 
             if self.handle_interlude_screen(screen)? {
@@ -214,7 +217,9 @@ impl Runner {
                 return Ok(());
             }
 
-            if let Some(completed) = self.settlement.observe(screen, &self.config, &self.run) {
+            let completed = self.settlement.observe(screen, &self.config, &self.run);
+            self.save_resume();
+            if let Some(completed) = completed {
                 self.emit_run_progress();
                 if matches!(screen, Screen::SupportSelect | Screen::TeamConfirm) {
                     self.emit(
@@ -585,6 +590,14 @@ impl Runner {
         .map(|m| m.found)
         .unwrap_or(false);
 
+        // A target picker can cover Attack. On resume let the pending action
+        // verify the actual picker on fresh frames before committing any tap.
+        let attack_present = attack_present
+            || (self
+                .current_cursor()
+                .is_some_and(|c| c.phase == resume::Phase::Waiting)
+                && self
+                    .skill_post_tap_expectation_reached(SkillPostTapExpectation::TargetPicker)?);
         if !self.skip_attack_animation_if_due(Screen::Battle, attack_present) {
             return Ok(());
         }
@@ -662,6 +675,7 @@ impl Runner {
         #[cfg(dev)]
         self.battle_trace.record_scene(screen_scene);
         let scene_m = screen_scene.map(|(m, _)| m);
+        self.restore_wave(scene_m)?;
 
         // Decide what to do based on (prior scene, fresh read). See
         // `tick_scene_state` for the full state-transition rules; the
@@ -709,6 +723,7 @@ impl Runner {
             self.emit("Battle", "场景未变更，直接攻击");
         } else {
             self.battle.scene_config_used = false;
+            self.begin_preparation();
             let turn_key = (
                 self.battle.current_scene_index,
                 self.battle.current_turn_index,
@@ -764,6 +779,7 @@ impl Runner {
         }
 
         if !self.advanced_mode {
+            self.set_phase(resume::Phase::Cards);
             if let Some((turn_cfg, over_configured_turns)) = normal_turn_for_current_state(
                 &self.scenes,
                 self.battle.current_scene_index,

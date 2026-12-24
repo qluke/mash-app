@@ -12,7 +12,8 @@ pub(crate) fn parse_index(s: &str, prefix: &str) -> Option<usize> {
         .map(|n| n.saturating_sub(1))
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+#[derive(Debug, Clone, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
 pub(crate) struct PartyMemberRuntime {
     pub(crate) member_id: Option<String>,
     pub(crate) slot_index: usize,

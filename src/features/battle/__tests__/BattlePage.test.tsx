@@ -880,3 +880,39 @@ describe("BattlePage", () => {
     });
   });
 });
+
+describe("battle resume", () => {
+  it.each(["light", "dark"] as const)("asks before resuming the same run in %s mode", async appearance => {
+    const user = userEvent.setup();
+    vi.mocked(invoke).mockImplementation(async cmd => cmd === "get_battle_resume" ? {
+      id: "saved", progress: { completedRuns: 2, maxRuns: 10, apRecoveryUsage: EMPTY_AP_RECOVERY_USAGE },
+      cursor: { scene: 0, turn: 0, next: 1, phase: "waiting" },
+    } : null);
+    renderBattlePage({ ...PROJECT, repeatMode: "count", repeatCount: 10, apRecoveryItems: ["rainbow"] }, [], null, appearance);
+    await user.click(screen.getByRole("button", { name: "开始任务" }));
+    expect(await screen.findByText(/已完成 2 \/ 10 轮/)).toBeInTheDocument();
+    expect(screen.getByText(/当前已勾选圣晶石/)).toBeInTheDocument();
+    expect(invoke).not.toHaveBeenCalledWith("start_automation", expect.anything());
+    await user.click(screen.getByRole("button", { name: "从断点继续" }));
+    expect(invoke).toHaveBeenCalledWith("start_automation", expect.objectContaining({ resumeId: "saved" }));
+  });
+});
+
+it("cancels a checkpoint without starting and can explicitly start over", async () => {
+  const user = userEvent.setup();
+  vi.mocked(invoke).mockImplementation(async cmd => cmd === "get_battle_resume" ? {
+    id: "uncertain", progress: { completedRuns: 4, maxRuns: 10, apRecoveryUsage: EMPTY_AP_RECOVERY_USAGE },
+    cursor: { scene: 2, turn: 0, next: 1, phase: "checkSkill" },
+  } : null);
+  renderBattlePage({ ...PROJECT, repeatMode: "count", repeatCount: 10 });
+  await user.click(screen.getByRole("button", { name: "开始任务" }));
+  expect(await screen.findByText(/第 2 条指令是无目标技能/)).toBeInTheDocument();
+  expect(screen.getByRole("button", { name: "已施放，继续" })).toBeInTheDocument();
+  await user.click(screen.getByRole("button", { name: "取消" }));
+  expect(invoke).not.toHaveBeenCalledWith("start_automation", expect.anything());
+  await user.click(screen.getByRole("button", { name: "开始任务" }));
+  await user.click(await screen.findByRole("button", { name: "重新开始" }));
+  expect(invoke).toHaveBeenLastCalledWith("start_automation", {
+    projectId: PROJECT.id, overrides: expect.objectContaining({ repeatCount: 10 }),
+  });
+});

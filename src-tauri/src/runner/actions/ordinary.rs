@@ -18,6 +18,13 @@ pub(super) struct OrdinarySkill<'a> {
 }
 
 pub(super) trait SkillIo: PanelIo {
+    fn saved_phase(&self) -> resume::Phase {
+        resume::Phase::Ready
+    }
+    fn record_phase(&mut self, _phase: resume::Phase) {}
+    fn await_committed(&mut self) -> AutomationResult<bool> {
+        Ok(false)
+    }
     fn press(&mut self, skill: &OrdinarySkill<'_>, retry: bool) -> bool;
     fn confirm(
         &mut self,
@@ -70,59 +77,113 @@ impl OrdinarySkill<'_> {
             self.target,
             matches!(self.actor, SkillActor::OrderChange(_)),
         );
+        use recheck::Evidence;
+        use resume::Phase;
+        let saved = io.saved_phase();
+        if matches!(saved, Phase::TargetSent | Phase::Accepted) {
+            // The target was submitted or the activation was witnessed. Wait for
+            // the normal HUD, without tapping either the icon or target again.
+            return Ok(if io.await_committed()? {
+                SkillExecution::Applied
+            } else {
+                self.fail(io, "上次技能已提交，等待战斗菜单恢复超时，未重新施放")
+            });
+        }
         let mut previous = None;
         for retry in [false, true] {
             if io.cancelled() {
                 return Ok(SkillExecution::Failed);
             }
             let can_retry = !retry && (master || verify);
+            let check_late_target =
+                !retry && !master && matches!(expected, SkillPostTapExpectation::TargetPicker);
             let already_confirmed = matches!(previous, Some((Check::AfterConfirmation, _)));
             let mut before_skip = Check::BeforeSkip;
-            let panel = if master {
-                Some(master::prepare(io, previous.take(), expected)?)
+            // A resumed targeted skill may already have a visible picker.
+            // An icon retry requires a clear HUD on two different video frames.
+            let restoring = !retry && saved == Phase::Waiting;
+            let recheck = if (!master && retry) || restoring {
+                Some(recheck::observe(io, expected)?)
             } else {
                 None
             };
-            let outcome = match panel {
-                Some(Panel::MissedToggle(frame)) => {
-                    previous = Some((Check::AfterToggle, frame));
-                    continue;
+            if io.cancelled() {
+                return Ok(SkillExecution::Failed);
+            }
+            let outcome = match recheck {
+                Some(Evidence::Target) => Some(SkillPostTapOutcome::ProceedWithoutDialog),
+                Some(Evidence::Dialog) => io.confirm(self, expected)?,
+                Some(Evidence::Unknown) => {
+                    return Ok(self.fail(io, "画面状态不明确或视频帧未更新，未重复点击技能"))
                 }
-                Some(Panel::Unavailable(error)) => {
-                    let message = if retry {
-                        "未能确认御主面板可操作，未重发技能"
+                Some(Evidence::Ready) if retry && !verify && !master => {
+                    return Ok(self.fail(io, SKILL_ACTIVATION_NOT_OBSERVED_MESSAGE))
+                }
+                Some(Evidence::Ready) if restoring && self.target.is_none() => {
+                    return Ok(self.fail(
+                        io,
+                        "无法确认上次无目标技能是否生效，未重放。请核对技能冷却后处理",
+                    ))
+                }
+                _ => {
+                    let panel = if master {
+                        Some(master::prepare(io, previous.take(), expected)?)
                     } else {
-                        "未确认御主面板展开，未点击技能图标"
+                        None
                     };
-                    return Ok(match error {
-                        Some(error) => self.fail(io, &format!("{message}（{error}）")),
-                        None => self.fail(io, message),
-                    });
-                }
-                Some(Panel::Observed) => Some(SkillPostTapOutcome::ProceedWithoutDialog),
-                Some(Panel::PendingDialog(frame)) => {
-                    if already_confirmed {
-                        before_skip = Check::AfterRecheck;
+                    match panel {
+                        Some(Panel::MissedToggle(frame)) => {
+                            previous = Some((Check::AfterToggle, frame));
+                            continue;
+                        }
+                        Some(Panel::Unavailable(error)) => {
+                            let message = if retry {
+                                "未能确认御主面板可操作，未重发技能"
+                            } else {
+                                "未确认御主面板展开，未点击技能图标"
+                            };
+                            return Ok(match error {
+                                Some(error) => self.fail(io, &format!("{message}（{error}）")),
+                                None => self.fail(io, message),
+                            });
+                        }
+                        Some(Panel::Observed) => Some(SkillPostTapOutcome::ProceedWithoutDialog),
+                        Some(Panel::PendingDialog(frame)) => {
+                            if already_confirmed {
+                                before_skip = Check::AfterRecheck;
+                            }
+                            previous = Some((Check::AfterConfirmation, frame));
+                            io.confirm(self, expected)?
+                        }
+                        Some(Panel::Ready(_)) | None => {
+                            io.record_phase(
+                                if self.selection.is_some()
+                                    || matches!(self.actor, SkillActor::OrderChange(_))
+                                {
+                                    Phase::Manual
+                                } else if self.target.is_none() {
+                                    Phase::CheckSkill
+                                } else {
+                                    Phase::Waiting
+                                },
+                            );
+                            if !io.press(self, retry) {
+                                return Ok(self.fail(io, "点击技能按钮失败"));
+                            }
+                            let response = io.confirm(self, expected)?;
+                            if let Some(Panel::Ready(frame)) = panel {
+                                let check = match response {
+                                    Some(
+                                        SkillPostTapOutcome::Confirmed
+                                        | SkillPostTapOutcome::ConfirmationUncertain,
+                                    ) => Check::AfterConfirmation,
+                                    _ => Check::AfterIcon,
+                                };
+                                previous = Some((check, frame));
+                            }
+                            response
+                        }
                     }
-                    previous = Some((Check::AfterConfirmation, frame));
-                    io.confirm(self, expected)?
-                }
-                Some(Panel::Ready(_)) | None => {
-                    if !io.press(self, retry) {
-                        return Ok(self.fail(io, "点击技能按钮失败"));
-                    }
-                    let response = io.confirm(self, expected)?;
-                    if let Some(Panel::Ready(frame)) = panel {
-                        let check = match response {
-                            Some(
-                                SkillPostTapOutcome::Confirmed
-                                | SkillPostTapOutcome::ConfirmationUncertain,
-                            ) => Check::AfterConfirmation,
-                            _ => Check::AfterIcon,
-                        };
-                        previous = Some((check, frame));
-                    }
-                    response
                 }
             };
             if io.cancelled() {
@@ -130,7 +191,7 @@ impl OrdinarySkill<'_> {
             }
             match outcome {
                 None | Some(SkillPostTapOutcome::ConfirmationUncertain) => {
-                    if can_retry {
+                    if can_retry || check_late_target {
                         continue;
                     }
                     return Ok(self.fail(io, SKILL_ACTIVATION_NOT_OBSERVED_MESSAGE));
@@ -173,6 +234,7 @@ impl OrdinarySkill<'_> {
                 if io.cancelled() {
                     return Ok(SkillExecution::Failed);
                 }
+                io.record_phase(Phase::TargetSent);
                 if !io.target(point) {
                     return Ok(self.fail(io, "点击技能目标失败"));
                 }
@@ -228,6 +290,7 @@ impl OrdinarySkill<'_> {
     }
 
     fn finish(&self, io: &mut impl SkillIo, mode: Finish) -> AutomationResult<SkillExecution> {
+        io.record_phase(resume::Phase::Accepted);
         if io.cancelled() || !io.finish(mode)? {
             return Ok(self.fail(io, "等待攻击按钮超时"));
         }
@@ -236,6 +299,23 @@ impl OrdinarySkill<'_> {
 }
 
 impl SkillIo for Runner {
+    fn saved_phase(&self) -> resume::Phase {
+        self.current_cursor()
+            .map_or(resume::Phase::Ready, |c| c.phase)
+    }
+    fn record_phase(&mut self, phase: resume::Phase) {
+        self.set_phase(phase)
+    }
+    fn await_committed(&mut self) -> AutomationResult<bool> {
+        self.emit(
+            "Battle",
+            "上次技能已提交，复核目标框关闭和攻击按钮，不重复点击",
+        );
+        if !self.wait_target(false)? {
+            return Ok(false);
+        }
+        self.wait_for_attack_button("Battle", SKILL_WAIT_TIMEOUT)
+    }
     fn press(&mut self, skill: &OrdinarySkill<'_>, retry: bool) -> bool {
         if retry {
             self.emit_warn("Battle", &format!("{} 未确认生效，重试一次", skill.label));

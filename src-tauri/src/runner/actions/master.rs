@@ -57,7 +57,7 @@ impl Frame {
             || self.attack == Some(false)
     }
 
-    fn clear_hud(&self) -> bool {
+    pub(super) fn clear_hud(&self) -> bool {
         self.menu == Some(true)
             && self.attack == Some(true)
             && self.target == Some(false)
@@ -81,7 +81,7 @@ impl Frame {
         }
     }
 
-    fn newer_than(&self, before: &Self) -> bool {
+    pub(super) fn newer_than(&self, before: &Self) -> bool {
         self.stream_id.is_some()
             && self.stream_id == before.stream_id
             && self

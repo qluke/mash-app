@@ -302,6 +302,7 @@ pub fn run() {
             commands::settings::set_simulate_stuck_attack_selection,
             commands::settings::should_check_updates_today,
             commands::settings::mark_update_checked_today,
+            commands::automation::get_battle_resume,
             commands::automation::start_automation,
             commands::rank_up_quest::capture_rank_up_quest_page,
             commands::automation::start_rank_up_quest_automation,

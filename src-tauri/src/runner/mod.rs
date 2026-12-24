@@ -21,6 +21,7 @@ mod progress;
 mod rank_up_quest;
 mod reconnect;
 mod results;
+pub(crate) mod resume;
 mod runtime;
 mod state;
 mod support;
@@ -132,7 +133,7 @@ const ATTACK_RETRY_NAVIGATION_TIMEOUT: Duration = Duration::from_secs(5);
 /// Short window after a skill tap where the Battle action menu should
 /// disappear if the game accepted the input. Keep this small so a missed
 /// tap retries promptly instead of stalling the whole turn.
-const SKILL_ACTIVATION_START_TIMEOUT: Duration = Duration::from_secs(2);
+const SKILL_ACTIVATION_START_TIMEOUT: Duration = Duration::from_secs(8);
 /// Allow the HUD to settle before selecting the initial normal-mode scene
 /// or advancing the turn after a submitted attack.
 const BATTLE_HUD_READ_TIMEOUT: Duration = Duration::from_secs(3);
@@ -211,6 +212,7 @@ pub struct Runner {
     /// the next submission so a stuck partial selection can return to Battle
     /// and replay the same targets without repeating command-card/NP CV.
     last_attack_plan: Option<AttackRetryPlan>,
+    journal: Option<resume::Journal>,
     statistics: RunStatistics,
     ap_recovery_page: Option<ap_recovery::ApRecoveryPage>,
     settlement: Settlement,
@@ -282,6 +284,7 @@ impl Runner {
             #[cfg(dev)]
             battle_trace: battle_trace::BattleTrace::new(run_id),
             last_attack_plan: None,
+            journal: None,
             statistics: RunStatistics::new(run_recorder),
             // A run can start with an already scrolled recovery list on screen.
             ap_recovery_page: None,

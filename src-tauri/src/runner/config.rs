@@ -162,7 +162,7 @@ impl ApRecoveryLimits {
     }
 }
 
-#[derive(Debug, Clone, Default, PartialEq, Eq, serde::Serialize)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct BattleRunApRecoveryUsage {
     pub rainbow: u32,
@@ -195,7 +195,7 @@ impl BattleRunApRecoveryUsage {
     }
 }
 
-#[derive(Debug, Clone, Default, PartialEq, Eq, serde::Serialize)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct BattleRunProgressEvent {
     pub completed_runs: u32,

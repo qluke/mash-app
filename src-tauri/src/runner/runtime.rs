@@ -139,6 +139,7 @@ impl Runner {
 
     pub(crate) fn record_ap_recovery_usage(&mut self, item: ApRecoveryItem) {
         self.run.record_recovery(item);
+        self.save_resume();
         self.emit_run_progress();
     }
 

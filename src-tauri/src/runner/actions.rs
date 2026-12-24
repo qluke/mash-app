@@ -6,7 +6,7 @@
 use super::*;
 
 const SKILL_ACTIVATION_NOT_OBSERVED_MESSAGE: &str =
-    "技能点击未观察到状态变化（请检查该技能目标选择是否正确，无目标请选择无目标）";
+    "技能响应等待 8 秒后仍未确认。请核对画面和技能目标";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum SkillUseDialogState {
@@ -42,7 +42,14 @@ impl Runner {
         #[cfg(dev)]
         let _span = battle_span!(self, "battle.skills").entered();
         self.ensure_observed_party();
-        for action in turn_preparation_actions(turn) {
+        let skip = self.current_cursor().map_or(0, |c| c.next);
+        if skip > turn.preparation_actions.len() {
+            return Err("指令断点越界，未执行技能".into());
+        }
+        if skip > 0 {
+            self.emit("Battle", &format!("本回合跳过已完成的 {skip} 条指令"));
+        }
+        for (index, action) in turn_preparation_actions(turn).enumerate().skip(skip) {
             match action {
                 Action::Servant {
                     servant,
@@ -84,7 +91,10 @@ impl Runner {
                     let verify = self.config.verify_skill_activation;
                     match skill.play(self, verify)? {
                         SkillExecution::Failed => return Ok(false),
-                        SkillExecution::AlreadyUsed => continue,
+                        SkillExecution::AlreadyUsed => {
+                            self.action_finished(index + 1);
+                            continue;
+                        }
                         SkillExecution::Applied => {}
                     }
                 }
@@ -127,7 +137,10 @@ impl Runner {
                     let verify = self.config.verify_skill_activation;
                     match skill.play(self, verify)? {
                         SkillExecution::Failed => return Ok(false),
-                        SkillExecution::AlreadyUsed => continue,
+                        SkillExecution::AlreadyUsed => {
+                            self.action_finished(index + 1);
+                            continue;
+                        }
                         SkillExecution::Applied => {}
                     }
                 }
@@ -141,6 +154,7 @@ impl Runner {
                     target_servant_id,
                     ..
                 } => {
+                    self.set_phase(resume::Phase::Manual);
                     let Some(option_idx) = command_spell_index(spell.as_deref()) else {
                         continue;
                     };
@@ -227,6 +241,7 @@ impl Runner {
             if self.ensure_observed_party().apply_action(action) {
                 self.emit_debug("Battle", "已记录宝具后退场状态");
             }
+            self.action_finished(index + 1);
         }
         Ok(true)
     }
@@ -405,7 +420,7 @@ impl Runner {
         }
     }
 
-    fn skill_post_tap_expectation_reached(
+    pub(super) fn skill_post_tap_expectation_reached(
         &mut self,
         expectation: SkillPostTapExpectation,
     ) -> AutomationResult<bool> {
@@ -709,6 +724,7 @@ impl Runner {
 
 mod master;
 mod ordinary;
+mod recheck;
 use ordinary::{OrdinarySkill, SkillActor, SkillExecution};
 
 mod helpers;

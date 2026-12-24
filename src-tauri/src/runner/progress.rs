@@ -34,8 +34,9 @@ impl SupportSearch {
     }
 }
 
-#[derive(Clone, Copy, Default)]
-enum RoundSettlement {
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub(super) enum RoundSettlement {
     #[default]
     AwaitingResult,
     Pending,
@@ -44,7 +45,7 @@ enum RoundSettlement {
 
 #[derive(Default)]
 pub(super) struct Settlement {
-    round: RoundSettlement,
+    pub(super) round: RoundSettlement,
     pub(super) bond_handled: bool,
     pub(super) loot_handled: bool,
     pub(super) friend_request: FriendRequestProgress,
@@ -108,6 +109,7 @@ impl BattleRunHandle {
 }
 
 pub(super) struct RunStatistics {
+    pub(super) baseline: BattleRunProgressEvent,
     pub(super) pending_ap_recovery_item: Option<ApRecoveryItem>,
     pub(super) five_star_ce_drop_count: u32,
     pub(super) recorder: Option<BattleRunRecorder>,
@@ -117,6 +119,7 @@ pub(super) struct RunStatistics {
 impl RunStatistics {
     pub(super) fn new(recorder: Option<BattleRunRecorder>) -> Self {
         Self {
+            baseline: Default::default(),
             pending_ap_recovery_item: None,
             five_star_ce_drop_count: 0,
             recorder,
@@ -126,7 +129,8 @@ impl RunStatistics {
 
     pub(super) fn checkpoint(&self, progress: &BattleRunProgressEvent) {
         if let Some(recorder) = &self.recorder {
-            recorder.checkpoint(progress.completed_runs, &progress.ap_recovery_usage);
+            let delta = progress.since(&self.baseline);
+            recorder.checkpoint(delta.completed_runs, &delta.ap_recovery_usage);
         }
     }
 

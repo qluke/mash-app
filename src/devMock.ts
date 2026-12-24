@@ -1022,6 +1022,8 @@ async function invokeLegacyDevMock<T>(cmd: string, args: InvokeArgs = {}): Promi
           },
         ],
       } as T;
+    case "get_battle_resume":
+      return null as T;
     case "start_automation":
     case "start_rank_up_quest_automation":
     case "start_interlude_automation": {

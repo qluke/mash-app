@@ -299,8 +299,14 @@ impl Runner {
         if !self.tap_at("APRecovery", ap_recovery_confirm_point(item.item)) {
             return Ok(ApRecoveryUseOutcome::Failed);
         }
+        self.statistics.pending_ap_recovery_item = Some(item.item);
+        self.save_resume();
         thread::sleep(AP_RECOVERY_TAP_SETTLE);
-        Ok(self.wait_for_ap_recovery_to_close()?)
+        let outcome = self.wait_for_ap_recovery_to_close()?;
+        if !self.is_cancelled() && !matches!(outcome, ApRecoveryUseOutcome::Pending) {
+            self.statistics.pending_ap_recovery_item = None;
+        }
+        Ok(outcome)
     }
 
     fn wait_for_ap_recovery_to_close(&mut self) -> AutomationResult<ApRecoveryUseOutcome> {

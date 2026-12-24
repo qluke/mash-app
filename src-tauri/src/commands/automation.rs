@@ -166,12 +166,43 @@ pub(crate) fn effective_recognition_settings(
 }
 
 #[tauri::command]
+pub(crate) fn get_battle_resume(
+    app: crate::ProfileApp,
+    project_id: String,
+) -> Result<Option<crate::runner::resume::ResumeInfo>, String> {
+    let snapshot = crate::commands::projects::read_config_snapshot(&app, &project_id)?;
+    if snapshot.project.advanced_mode {
+        return Ok(None);
+    }
+    let server = *app.state::<Mutex<Server>>().lock().unwrap();
+    let device = crate::device::DeviceTarget::current(&app)?;
+    crate::runner::resume::Journal::new(
+        &crate::paths::profile_data_dir(&app),
+        &snapshot.project,
+        &snapshot.battle_scenes,
+        server,
+        &device,
+    )?
+    .info()
+}
+
+#[tauri::command]
 pub(crate) fn start_automation(
     app: crate::ProfileApp,
     project_id: String,
     overrides: RunSettingsPatch,
+    resume_id: Option<String>,
 ) -> Result<(), String> {
-    start_desktop_battle(&app, project_id, overrides, DesktopWorkflow::Battle)
+    start_with_resume(
+        &app,
+        BattleStart::Desktop {
+            project_id,
+            overrides,
+            workflow: DesktopWorkflow::Battle,
+        },
+        resume_id,
+    )
+    .map(|_| ())
 }
 
 #[tauri::command]
@@ -312,6 +343,14 @@ fn prepare_battle_start(
 }
 
 pub(crate) fn start_battle(app: &crate::ProfileApp, start: BattleStart) -> Result<String, String> {
+    start_with_resume(app, start, None)
+}
+
+fn start_with_resume(
+    app: &crate::ProfileApp,
+    start: BattleStart,
+    resume_id: Option<String>,
+) -> Result<String, String> {
     let automation_lease = app
         .state::<DeviceOperationCoordinator>()
         .reserve(DeviceOperation::Automation(AutomationKind::Battle))?;
@@ -338,6 +377,24 @@ pub(crate) fn start_battle(app: &crate::ProfileApp, start: BattleStart) -> Resul
     let device_target = crate::device::DeviceTarget::current(&app)?;
     let advanced_mode = project.advanced_mode;
     let server = *app.state::<Mutex<Server>>().lock().unwrap();
+    let mut journal = if !started_by_mcp
+        && !advanced_mode
+        && config.rank_up_quest.is_none()
+        && config.interlude.is_none()
+    {
+        Some(crate::runner::resume::Journal::new(
+            &crate::paths::profile_data_dir(app),
+            &project,
+            &scenes,
+            server,
+            &device_target,
+        )?)
+    } else {
+        None
+    };
+    if let Some(id) = resume_id {
+        journal.as_mut().ok_or("当前模式不支持续跑")?.restore(&id)?;
+    }
     let debug_settings = *app.state::<Mutex<DebugSettings>>().lock().unwrap();
     config.auto_capture_battle_before_attack = debug_settings.auto_capture_battle_before_attack;
     config.auto_capture_battle_result_loot = debug_settings.auto_capture_battle_result_loot;
@@ -456,7 +513,7 @@ pub(crate) fn start_battle(app: &crate::ProfileApp, start: BattleStart) -> Resul
             team_check_targets,
             mystic_code_name,
         };
-        let runner = Runner::new(
+        let mut runner = Runner::new(
             session,
             plan,
             resources,
@@ -465,6 +522,7 @@ pub(crate) fn start_battle(app: &crate::ProfileApp, start: BattleStart) -> Resul
             debug_sidecar,
             run_recorder,
         );
+        runner.attach_journal(journal);
         runner.run();
     });
 

@@ -476,7 +476,9 @@ fn observe_battle_load_wait(
     match screen {
         Screen::Battle => return (BattleFlowState::BattleReady, BattleLoadGate::NotWaiting),
         Screen::Attack => return (BattleFlowState::AttackScreen, BattleLoadGate::NotWaiting),
-        _ if source == BattleLoadSource::SupportSelect && screen != Screen::Unknown => {
+        _ if source == BattleLoadSource::SupportSelect
+            && !matches!(screen, Screen::Unknown | Screen::BattleLoading) =>
+        {
             return (BattleFlowState::PreBattle, BattleLoadGate::NotWaiting)
         }
         Screen::APRecovery => return (BattleFlowState::PreBattle, BattleLoadGate::NotWaiting),
